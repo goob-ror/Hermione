@@ -57,7 +57,7 @@ describe('endpoints', () => {
 
   it('talks to Anthropic with its own headers', async () => {
     const { call } = await setup({
-      'https://api.anthropic.com/v1/models': {
+      'https://api.anthropic.com/v1/models?limit=1000': {
         check: (h) => h.get('x-api-key') === 'ak' && h.get('anthropic-version') === '2023-06-01',
         body: { data: [{ id: 'claude-sonnet-4-5', display_name: 'Claude Sonnet 4.5' }] },
       },

@@ -77,6 +77,20 @@ export const fsList = tool({
   },
 });
 
+/** Models often get the folder wrong. Says where a file with the same name is, if anywhere. */
+async function elsewhere(ctx: ToolContext, at: Located): Promise<string> {
+  const name = at.path.split('/').at(-1)!.toLowerCase();
+  const found: string[] = [];
+  let looked = 0;
+  for (const [dir, prefix] of [[ctx.workspace.folder, ''], [ctx.workspace.attachments, 'attachments']] as const) {
+    for await (const f of walk(dir, prefix, ctx.signal)) {
+      if (!f.folder && f.path.toLowerCase().split('/').at(-1) === name) found.push(f.path);
+      if (++looked > 5000 || found.length >= 5) break;
+    }
+  }
+  return found.length ? ` Found instead: ${found.join(', ')}` : '';
+}
+
 export const fsRead = tool({
   name: 'fs_read',
   pack: 'core',
@@ -94,7 +108,7 @@ export const fsRead = tool({
       ...(at.sensitive ? { approval: { reason: 'This file may hold passwords or keys, and its text would be sent to the model.', key: `read:${at.abs}` } } : {}),
       async run() {
         const info = await stat(at.abs).catch(() => undefined);
-        if (!info) throw new ToolError(`There is no file ${at.path}.`);
+        if (!info) throw new ToolError(`There is no file ${at.path}.${await elsewhere(ctx, at)}`);
         if (info.isDirectory()) throw new ToolError(`${at.path} is a folder. Use fs_list.`);
         if (info.size > MAX_FILE) throw new ToolError(`${at.path} is too large to read (${Math.round(info.size / 1e6)} MB).`);
         const bytes = (await readIfExists(at.abs))!;

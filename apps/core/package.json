@@ -11,6 +11,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.22.0",
     "@fastify/websocket": "^11.3.8",
     "@hermione/protocol": "*",
     "@joplin/turndown-plugin-gfm": "^1.0.71",

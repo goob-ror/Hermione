@@ -1,4 +1,5 @@
 import type { Effort, Endpoint, Thinking } from '@hermione/protocol';
+import { anthropicChunks } from './anthropic.ts';
 
 export interface ToolCall {
   id: string;
@@ -6,9 +7,11 @@ export interface ToolCall {
   function: { name: string; arguments: string };
 }
 
+/** `native` is the reply exactly as Anthropic sent it. Its signed thinking has to go back
+ * unchanged while a turn is running; it is not saved. */
 export type ChatMessage =
   | { role: 'system' | 'user'; content: string }
-  | { role: 'assistant'; content: string; tool_calls?: ToolCall[] }
+  | { role: 'assistant'; content: string; tool_calls?: ToolCall[]; native?: object[] }
   | { role: 'tool'; tool_call_id: string; content: string };
 
 export interface ModelRequest {
@@ -31,6 +34,8 @@ export type ModelChunk =
   | { type: 'usage'; outTokens: number; inTokens: number }
   /** Sent once, at the end, when the model wants tools. */
   | { type: 'calls'; calls: ToolCall[] }
+  /** Sent just before `calls`, by servers whose replies must be returned as they were. */
+  | { type: 'native'; native: object[] }
   | { type: 'finish'; reason: string };
 
 /** An error whose message is written for the person chatting. */
@@ -63,7 +68,7 @@ function detailOf(body: string): string {
   return text.replace(/\s+/g, ' ').trim().slice(0, 300);
 }
 
-function httpError(status: number, body: string, model: string): ModelError {
+export function httpError(status: number, body: string, model: string): ModelError {
   const detail = detailOf(body);
   const said = detail ? ` It said: ${detail}` : '';
   if (/context.{0,12}(length|window|size)|(prompt|input|request).{0,12}too (long|large)|exceeds?.{0,40}(tokens|context)/i.test(detail)) {
@@ -75,18 +80,9 @@ function httpError(status: number, body: string, model: string): ModelError {
   return new ModelError(`The endpoint answered with an error (HTTP ${status}).${said}`, status >= 500 ? 'unavailable' : 'other');
 }
 
-/** Streams one reply from an OpenAI-compatible chat API. Ollama serves the same API under /v1. */
+/** Streams one reply. Anthropic has its own API; everything else speaks OpenAI's. */
 export async function* streamModel(req: ModelRequest): AsyncGenerator<ModelChunk> {
   const { endpoint, model } = req;
-  if (endpoint.kind === 'anthropic') {
-    throw new ModelError('Chat with Anthropic endpoints is not built yet. Use an OpenAI-compatible or Ollama endpoint.');
-  }
-  const base = endpoint.kind === 'ollama' ? `${endpoint.baseUrl}/v1` : endpoint.baseUrl;
-  const known = endpoint.models.find((m) => m.id === model);
-  const reason = req.thinking === 'on' || (req.thinking === 'auto' && known?.supportsEffort);
-  const body = { model, messages: req.messages, stream: true, ...(req.tools?.length ? { tools: req.tools } : {}) };
-  const optional = { stream_options: { include_usage: true }, ...(reason ? { reasoning_effort: req.effort } : {}) };
-
   const idle = new AbortController();
   const idleMs = req.idleMs ?? 120_000;
   let timer = setTimeout(() => idle.abort(), idleMs);
@@ -94,33 +90,51 @@ export async function* streamModel(req: ModelRequest): AsyncGenerator<ModelChunk
     clearTimeout(timer);
     timer = setTimeout(() => idle.abort(), idleMs);
   };
+  const signal = AbortSignal.any([req.signal, idle.signal]);
+  try {
+    yield* (endpoint.kind === 'anthropic' ? anthropicChunks : openAiChunks)(req, signal, alive);
+  } catch (err) {
+    if (req.signal.aborted || err instanceof ModelError) throw err;
+    if (idle.signal.aborted) throw new ModelError(`${model} sent nothing for ${Math.round(idleMs / 1000)} seconds, so I stopped waiting.`, 'unavailable');
+    if (err instanceof SyntaxError) throw new ModelError('The endpoint sent a reply Hermione could not read.');
+    throw new ModelError(`Could not reach ${endpoint.name}. Check that it is running and that the address is right.`, 'unavailable');
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** OpenAI-compatible chat API. Ollama serves the same API under /v1. */
+async function* openAiChunks(req: ModelRequest, signal: AbortSignal, alive: () => void): AsyncGenerator<ModelChunk> {
+  const { endpoint, model } = req;
+  const base = endpoint.kind === 'ollama' ? `${endpoint.baseUrl}/v1` : endpoint.baseUrl;
+  const known = endpoint.models.find((m) => m.id === model);
+  const reason = req.thinking === 'on' || (req.thinking === 'auto' && known?.supportsEffort);
+  const body = { model, messages: req.messages.map(withoutNative), stream: true, ...(req.tools?.length ? { tools: req.tools } : {}) };
+  const optional = { stream_options: { include_usage: true }, ...(reason ? { reasoning_effort: req.effort } : {}) };
   const send = (payload: object) =>
     (req.fetch ?? fetch)(`${base}/chat/completions`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', ...(req.apiKey ? { authorization: `Bearer ${req.apiKey}` } : {}) },
       body: JSON.stringify(payload),
-      signal: AbortSignal.any([req.signal, idle.signal]),
+      signal,
     });
 
   const calls = new CallCollector();
-  try {
-    let res = await send({ ...body, ...optional });
-    if (!res.ok) {
-      let text = await res.text();
-      if ((res.status === 400 || res.status === 422) && /stream_options|reasoning/i.test(text)) {
-        // Some servers reject settings they do not know. The reply matters more.
-        res = await send(body);
-        text = res.ok ? '' : await res.text();
-      }
-      if (!res.ok) throw httpError(res.status, text, model);
+  let res = await send({ ...body, ...optional });
+  if (!res.ok) {
+    let text = await res.text();
+    if ((res.status === 400 || res.status === 422) && /stream_options|reasoning/i.test(text)) {
+      // Some servers reject settings they do not know. The reply matters more.
+      res = await send(body);
+      text = res.ok ? '' : await res.text();
     }
-    alive();
+    if (!res.ok) throw httpError(res.status, text, model);
+  }
+  alive();
 
-    if (!res.headers.get('content-type')?.includes('event-stream')) {
-      yield* chunksOf(JSON.parse(await res.text()), model, calls);
-      if (calls.list.length) yield { type: 'calls', calls: calls.list };
-      return;
-    }
+  if (!res.headers.get('content-type')?.includes('event-stream')) {
+    yield* chunksOf(JSON.parse(await res.text()), model, calls);
+  } else {
     const decoder = new TextDecoder();
     let buffer = '';
     for await (const bytes of res.body!) {
@@ -131,15 +145,14 @@ export async function* streamModel(req: ModelRequest): AsyncGenerator<ModelChunk
       for (const line of lines) yield* parseLine(line, model, calls);
     }
     yield* parseLine(buffer + decoder.decode(), model, calls);
-    if (calls.list.length) yield { type: 'calls', calls: calls.list };
-  } catch (err) {
-    if (req.signal.aborted || err instanceof ModelError) throw err;
-    if (idle.signal.aborted) throw new ModelError(`${model} sent nothing for ${Math.round(idleMs / 1000)} seconds, so I stopped waiting.`, 'unavailable');
-    if (err instanceof SyntaxError) throw new ModelError('The endpoint sent a reply Hermione could not read.');
-    throw new ModelError(`Could not reach ${endpoint.name}. Check that it is running and that the address is right.`, 'unavailable');
-  } finally {
-    clearTimeout(timer);
   }
+  if (calls.list.length) yield { type: 'calls', calls: calls.list };
+}
+
+export function withoutNative(m: ChatMessage): ChatMessage {
+  if (!('native' in m)) return m;
+  const { native: _, ...rest } = m;
+  return rest;
 }
 
 /** Puts tool calls back together from the pieces they are streamed in. */

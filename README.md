@@ -8,15 +8,19 @@ gate in [docs/ROADMAP.md](docs/ROADMAP.md) passes.
 
 ## Status
 
-Phase 0 (foundations). What works today:
+Phase 1 (core and chat), in progress. What works today:
 
-- `apps/core`: Fastify service on 127.0.0.1 with a per-install token, health check,
-  provider endpoints with automatic model detection and per-endpoint defaults, and a WebSocket
-  event stream that resumes from the last sequence number.
-- `packages/protocol`: the contract between core, clients and the supervisor, written once and
-  exported as JSON Schema.
-- `native/supervisor`: Rust process supervisor skeleton (start, restart with backoff).
-- `apps/web`: minimal Vite + React page to add endpoints and see detected models.
+- Chat with any OpenAI-compatible, Anthropic or Ollama endpoint: streaming, saved chats, Stop,
+  thinking shown apart, a fallback model when one is out of quota.
+- Tools: read, search, edit and write files in the chat's folder, and run commands. Edits and
+  commands wait for approval; file changes can be reviewed and undone.
+- Documents: read DOCX, PDF, XLSX and PPTX; write DOCX, PDF, XLSX and PPTX; design PDF and PNG
+  pages (needs Chrome or Edge).
+- `apps/web`: chat, approvals, document and changes panel, attachments, providers, themes.
+- `native/supervisor`: skeleton only; nothing uses it yet.
+
+Not there yet: web tools, MCP and skills, permission modes, keys in the system's credential store,
+reading scanned documents, coding features beyond the basic tools, voice, the Live2D avatar.
 
 ## Layout
 

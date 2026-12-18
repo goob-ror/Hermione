@@ -10,7 +10,10 @@ const OLD_RESULT = 1_500;
 const CUT_RESULT = 400;
 
 export function sizeOf(messages: ChatMessage[]): number {
-  return messages.reduce((n, m) => n + m.content.length + ('tool_calls' in m ? JSON.stringify(m.tool_calls ?? '').length : 0) + 16, 0);
+  return messages.reduce((n, m) => {
+    if ('native' in m && m.native) return n + JSON.stringify(m.native).length + 16;
+    return n + m.content.length + ('tool_calls' in m ? JSON.stringify(m.tool_calls ?? '').length : 0) + 16;
+  }, 0);
 }
 
 /** Learns how many characters make one token from what each model reports after a request. */
@@ -58,7 +61,7 @@ export function buildContext(system: string, earlier: ChatMessage[][], current: 
     cut(i, CUT_RESULT);
   }
   for (let tries = 0; left < 0 && tries < 20; tries++) {
-    const i = now.reduce((best, m, at) => (m.content.length > now[best]!.content.length ? at : best), 0);
+    const i = now.reduce((best, m, at) => (m.role !== 'assistant' && m.content.length > now[best]!.content.length ? at : best), 0);
     const length = now[i]!.content.length;
     if (length < 2000) break;
     cut(i, Math.max(1000, length + left - 100, Math.floor(length / 3)));

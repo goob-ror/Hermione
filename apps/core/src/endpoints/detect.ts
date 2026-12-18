@@ -118,13 +118,24 @@ function parseOpenAi(body: unknown): RawModel[] | null {
   });
 }
 
+type Supported = { supported?: boolean };
+
 function parseAnthropic(body: unknown): RawModel[] | null {
   const data = (body as { data?: unknown })?.data;
   if (!Array.isArray(data)) return null;
   return data.flatMap((raw): RawModel[] => {
     const m = raw as Record<string, unknown>;
     if (typeof m.id !== 'string') return [];
-    return [{ id: m.id, ...(typeof m.display_name === 'string' ? { label: m.display_name } : {}) }];
+    const caps = m.capabilities as { thinking?: Supported & { types?: { adaptive?: Supported } }; effort?: Supported; image_input?: Supported } | undefined;
+    return [
+      {
+        id: m.id,
+        ...(typeof m.display_name === 'string' ? { label: m.display_name } : {}),
+        ...(typeof m.max_input_tokens === 'number' && m.max_input_tokens > 0 ? { contextWindow: m.max_input_tokens } : {}),
+        ...(caps?.thinking ? { supportsThinking: Boolean(caps.thinking.supported), supportsEffort: Boolean(caps.effort?.supported && caps.thinking.types?.adaptive?.supported) } : {}),
+        ...(caps?.image_input ? { supportsVision: Boolean(caps.image_input.supported) } : {}),
+      },
+    ];
   });
 }
 
@@ -161,7 +172,7 @@ function probesFor(kind: EndpointKindInput, base: string, apiKey: string | undef
     openai.push({ kind: 'openai', url: `${withV1(base)}/models`, base: withV1(base), headers: bearer, parse: parseOpenAi });
   }
   const anthropic: Probe[] = [
-    { kind: 'anthropic', url: `${root}/v1/models`, base: root, headers: anthropicHeaders, parse: parseAnthropic },
+    { kind: 'anthropic', url: `${root}/v1/models?limit=1000`, base: root, headers: anthropicHeaders, parse: parseAnthropic },
   ];
   const ollama: Probe[] = [
     { kind: 'ollama', url: `${root}/api/tags`, base: root, headers: bearer, parse: parseOllama },

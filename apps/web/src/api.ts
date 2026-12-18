@@ -1,11 +1,14 @@
-import type { ApiError, Endpoint, EndpointCreate, EndpointUpdate, Health, HermioneEvent, ModelOverride, Session, SessionDetail, TurnAccepted, TurnStart } from '@hermione/protocol';
+import type { ApiError, Endpoint, EndpointCreate, EndpointUpdate, HermioneEvent, ApprovalDecision, FileDiff, FileRef, FileText, Session, SessionDetail, SessionUpdate, TurnAccepted, TurnStart, UndoResult } from '@hermione/protocol';
 import { WS_PROTOCOL } from '@hermione/protocol';
 
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
   const res = await fetch(path, {
     method,
-    headers: body ? { 'content-type': 'application/json' } : {},
-    ...(body ? { body: JSON.stringify(body) } : {}),
+    ...(body instanceof File
+      ? { body, headers: { 'content-type': 'application/octet-stream' } }
+      : body
+        ? { body: JSON.stringify(body), headers: { 'content-type': 'application/json' } }
+        : {}),
   });
   if (res.status === 204) return undefined as T;
   const data = (await res.json().catch(() => ({}))) as T | ApiError;
@@ -17,19 +20,25 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
 }
 
 export const api = {
-  health: () => call<Health>('GET', '/health'),
   listEndpoints: () => call<Endpoint[]>('GET', '/v1/endpoints'),
   createEndpoint: (body: EndpointCreate) => call<Endpoint>('POST', '/v1/endpoints', body),
   updateEndpoint: (id: string, body: EndpointUpdate) => call<Endpoint>('PATCH', `/v1/endpoints/${id}`, body),
   deleteEndpoint: (id: string) => call<void>('DELETE', `/v1/endpoints/${id}`),
   detect: (id: string) => call<Endpoint>('POST', `/v1/endpoints/${id}/detect`),
-  overrideModel: (id: string, body: ModelOverride) => call<Endpoint>('POST', `/v1/endpoints/${id}/model-overrides`, body),
   listSessions: () => call<Session[]>('GET', '/v1/sessions'),
   createSession: () => call<Session>('POST', '/v1/sessions'),
   getSession: (id: string) => call<SessionDetail>('GET', `/v1/sessions/${encodeURIComponent(id)}`),
   deleteSession: (id: string) => call<void>('DELETE', `/v1/sessions/${id}`),
   startTurn: (id: string, body: TurnStart) => call<TurnAccepted>('POST', `/v1/sessions/${id}/turns`, body),
   cancelTurn: (id: string) => call<void>('POST', `/v1/sessions/${id}/cancel`),
+  updateSession: (id: string, body: SessionUpdate) => call<Session>('PATCH', `/v1/sessions/${id}`, body),
+  decide: (id: string, callId: string, decision: ApprovalDecision['decision']) =>
+    call<void>('POST', `/v1/sessions/${id}/approvals/${encodeURIComponent(callId)}`, { decision }),
+  turnDiff: (id: string, turnId: string) => call<FileDiff[]>('GET', `/v1/sessions/${id}/turns/${turnId}/diff`),
+  undoTurn: (id: string, turnId: string) => call<UndoResult>('POST', `/v1/sessions/${id}/turns/${turnId}/undo`),
+  fileText: (id: string, path: string) => call<FileText>('GET', `/v1/sessions/${id}/file-text?path=${encodeURIComponent(path)}`),
+  fileUrl: (id: string, path: string, download = false) => `/v1/sessions/${id}/file?path=${encodeURIComponent(path)}${download ? '&download=1' : ''}`,
+  upload: (id: string, file: File) => call<FileRef>('POST', `/v1/sessions/${id}/files?name=${encodeURIComponent(file.name)}`, file),
 };
 
 /** Opens the event socket and keeps it open, resuming after the last seen seq. */

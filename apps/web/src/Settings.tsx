@@ -1,6 +1,8 @@
-import type { Effort, Endpoint, EndpointKindInput, Thinking } from '@hermione/protocol';
+import type { Endpoint, EndpointKindInput, Effort, Thinking } from '@hermione/protocol';
+import { Moon, Plus, Sun } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { api } from './api.ts';
+import { usePreference } from './preferences.ts';
 
 const KINDS: Array<{ value: EndpointKindInput; label: string }> = [
   { value: 'auto', label: 'Detect automatically' },
@@ -11,40 +13,83 @@ const KINDS: Array<{ value: EndpointKindInput; label: string }> = [
 
 const EXAMPLES = [
   { name: 'OpenAI', baseUrl: 'https://api.openai.com/v1' },
-  { name: 'Anthropic', baseUrl: 'https://api.anthropic.com' },
   { name: 'OpenRouter', baseUrl: 'https://openrouter.ai/api/v1' },
   { name: 'Local llama.cpp', baseUrl: 'http://127.0.0.1:8080/v1' },
   { name: 'Local Ollama', baseUrl: 'http://127.0.0.1:11434' },
 ];
 
-export interface EndpointsProps {
+interface SettingsProps {
   endpoints: Endpoint[] | undefined;
   refresh: () => void;
   onError: (m: string) => void;
+  theme: string;
+  setTheme: (t: string) => void;
 }
 
-export function Endpoints({ endpoints, refresh, onError }: EndpointsProps) {
+export function Settings({ endpoints, refresh, onError, theme, setTheme }: SettingsProps) {
+  const [name, setName] = usePreference('name');
   const [adding, setAdding] = useState(false);
+  const empty = endpoints?.length === 0;
+
   return (
-    <main>
-      <div className="row between title">
-        <h2>Model endpoints</h2>
-        {!adding && endpoints && endpoints.length > 0 && <button onClick={() => setAdding(true)}>Add endpoint</button>}
+    <section className="settings-page">
+      <div className="settings-intro">
+        <h1>Settings</h1>
+        <p>How Hermione looks and which models she uses.</p>
       </div>
-      {endpoints && (adding || endpoints.length === 0) && (
-        <AddEndpoint
-          onAdded={() => {
-            setAdding(false);
-            refresh();
-          }}
-          onCancel={endpoints.length > 0 ? () => setAdding(false) : undefined}
-          onError={onError}
-        />
-      )}
-      {endpoints?.map((ep) => (
-        <EndpointCard key={ep.id} ep={ep} onChange={refresh} onError={onError} />
-      ))}
-    </main>
+
+      <div className="settings-block">
+        <div className="settings-title">
+          <h2>Models</h2>
+          <p>Connect any provider. Hermione finds its models by herself.</p>
+        </div>
+        {endpoints?.map((ep) => (
+          <Provider key={ep.id} ep={ep} onChange={refresh} onError={onError} />
+        ))}
+        {adding || empty ? (
+          <AddProvider
+            onAdded={() => {
+              setAdding(false);
+              refresh();
+            }}
+            onCancel={empty ? undefined : () => setAdding(false)}
+            onError={onError}
+          />
+        ) : (
+          <button className="add-button" onClick={() => setAdding(true)}>
+            <Plus size={16} /> Add provider
+          </button>
+        )}
+      </div>
+
+      <div className="settings-block">
+        <div className="settings-title">
+          <h2>Appearance</h2>
+        </div>
+        <div className="setting-row">
+          <label htmlFor="your-name">What should she call you?</label>
+          <input id="your-name" value={name} maxLength={40} placeholder="Your name" onChange={(e) => setName(e.target.value)} />
+        </div>
+        <div className="setting-row">
+          <span>Colour theme</span>
+          <button className="theme-button" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>
+            {theme === 'dark' ? <Moon size={15} /> : <Sun size={15} />} {theme === 'dark' ? 'Dark' : 'Light'}
+          </button>
+        </div>
+      </div>
+
+      <div className="settings-block">
+        <div className="settings-title">
+          <h2>What she may do</h2>
+        </div>
+        <ul className="settings-list">
+          <li>She reads files in the chat's folder and the files you attach, without asking.</li>
+          <li>She asks before she changes a file, runs a command or opens a file that may hold passwords.</li>
+          <li>File changes can be undone from the chat. What commands do cannot.</li>
+          <li>Everything the model reads is sent to the provider you connected.</li>
+        </ul>
+      </div>
+    </section>
   );
 }
 
@@ -57,7 +102,7 @@ function nameFromUrl(url: string): string {
   }
 }
 
-function AddEndpoint({ onAdded, onCancel, onError }: { onAdded: () => void; onCancel?: (() => void) | undefined; onError: (m: string) => void }) {
+function AddProvider({ onAdded, onCancel, onError }: { onAdded: () => void; onCancel?: (() => void) | undefined; onError: (m: string) => void }) {
   const [name, setName] = useState('');
   const [baseUrl, setBaseUrl] = useState('');
   const [kind, setKind] = useState<EndpointKindInput>('auto');
@@ -78,7 +123,7 @@ function AddEndpoint({ onAdded, onCancel, onError }: { onAdded: () => void; onCa
   };
 
   return (
-    <form className="card" onSubmit={submit}>
+    <form className="provider" onSubmit={submit}>
       <label>
         Address
         <input autoFocus value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} required placeholder="https://api.example.com/v1" list="examples" />
@@ -96,8 +141,8 @@ function AddEndpoint({ onAdded, onCancel, onError }: { onAdded: () => void; onCa
       </label>
       <details>
         <summary>More options</summary>
-        <div className="row">
-          <label className="grow">
+        <div className="provider-fields">
+          <label>
             Name
             <input value={name} onChange={(e) => setName(e.target.value)} maxLength={80} placeholder="Taken from the address" />
           </label>
@@ -113,8 +158,8 @@ function AddEndpoint({ onAdded, onCancel, onError }: { onAdded: () => void; onCa
           </label>
         </div>
       </details>
-      <div className="row">
-        <button type="submit" disabled={busy}>
+      <div className="provider-actions">
+        <button type="submit" className="gold-button" disabled={busy}>
           {busy ? 'Finding models…' : 'Add'}
         </button>
         {onCancel && (
@@ -127,7 +172,7 @@ function AddEndpoint({ onAdded, onCancel, onError }: { onAdded: () => void; onCa
   );
 }
 
-function EndpointCard({ ep, onChange, onError }: { ep: Endpoint; onChange: () => void; onError: (m: string) => void }) {
+function Provider({ ep, onChange, onError }: { ep: Endpoint; onChange: () => void; onError: (m: string) => void }) {
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState(false);
   const [newKey, setNewKey] = useState('');
@@ -143,34 +188,48 @@ function EndpointCard({ ep, onChange, onError }: { ep: Endpoint; onChange: () =>
       setBusy(false);
     }
   };
+  const setDefault = (defaults: Partial<Endpoint['defaults']>) => run(() => api.updateEndpoint(ep.id, { defaults }));
+  const models = ep.models.map((m) => (
+    <option key={m.id} value={m.id}>
+      {m.label ?? m.id}
+    </option>
+  ));
 
   return (
-    <section className="card">
-      <div className="row between">
+    <section className="provider">
+      <div className="provider-head">
+        <span className="provider-mark" aria-hidden="true">
+          {ep.name[0]?.toUpperCase()}
+        </span>
         <div>
-          <strong>{ep.name}</strong> {ep.isDefault && <span className="badge">default</span>}
-          {ep.detectError ? <p className="error">{ep.detectError}</p> : <p className="hint">{ep.models.length} models</p>}
+          <strong>{ep.name}</strong>
+          <span className={ep.detectError ? 'is-error' : ''}>{ep.detectError ?? `${ep.models.length} models`}</span>
         </div>
+        {ep.isDefault && <span className="in-use">In use</span>}
         <button aria-expanded={editing} onClick={() => setEditing(!editing)}>
           {editing ? 'Done' : 'Edit'}
         </button>
       </div>
 
       {ep.models.length > 0 && (
-        <div className="row">
-          <label className="grow">
+        <div className="provider-fields">
+          <label>
             Model
-            <select value={ep.defaults.model ?? ''} disabled={busy} onChange={(e) => run(() => api.updateEndpoint(ep.id, { defaults: { model: e.target.value } }))}>
-              {ep.models.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.label ?? m.id}
-                </option>
-              ))}
+            <select value={ep.defaults.model ?? ''} disabled={busy} onChange={(e) => setDefault({ model: e.target.value })}>
+              {!ep.defaults.model && <option value="">Pick a model</option>}
+              {models}
+            </select>
+          </label>
+          <label>
+            If it is unavailable, use
+            <select value={ep.defaults.fallbackModel ?? ''} disabled={busy} onChange={(e) => setDefault({ fallbackModel: e.target.value })}>
+              <option value="">Nothing, show the error</option>
+              {models}
             </select>
           </label>
           <label>
             Thinking
-            <select value={ep.defaults.thinking} disabled={busy} onChange={(e) => run(() => api.updateEndpoint(ep.id, { defaults: { thinking: e.target.value as Thinking } }))}>
+            <select value={ep.defaults.thinking} disabled={busy} onChange={(e) => setDefault({ thinking: e.target.value as Thinking })}>
               <option value="auto">Auto</option>
               <option value="on">On</option>
               <option value="off">Off</option>
@@ -178,7 +237,7 @@ function EndpointCard({ ep, onChange, onError }: { ep: Endpoint; onChange: () =>
           </label>
           <label>
             Effort
-            <select value={ep.defaults.effort} disabled={busy} onChange={(e) => run(() => api.updateEndpoint(ep.id, { defaults: { effort: e.target.value as Effort } }))}>
+            <select value={ep.defaults.effort} disabled={busy} onChange={(e) => setDefault({ effort: e.target.value as Effort })}>
               <option value="low">Low</option>
               <option value="medium">Medium</option>
               <option value="high">High</option>
@@ -188,10 +247,10 @@ function EndpointCard({ ep, onChange, onError }: { ep: Endpoint; onChange: () =>
       )}
 
       {editing && (
-        <div className="edit">
-          <p className="hint">{ep.baseUrl}</p>
+        <div className="provider-edit">
+          <p className="message-note">{ep.baseUrl}</p>
           <form
-            className="row"
+            className="key-form"
             onSubmit={(e) => {
               e.preventDefault();
               const apiKey = newKey.trim();
@@ -200,7 +259,7 @@ function EndpointCard({ ep, onChange, onError }: { ep: Endpoint; onChange: () =>
               void run(() => api.updateEndpoint(ep.id, { apiKey }));
             }}
           >
-            <label className="grow">
+            <label>
               {ep.hasKey ? 'Replace API key' : 'API key'}
               <input type="password" autoComplete="off" value={newKey} disabled={busy} onChange={(e) => setNewKey(e.target.value)} />
             </label>
@@ -208,13 +267,13 @@ function EndpointCard({ ep, onChange, onError }: { ep: Endpoint; onChange: () =>
               Save key
             </button>
           </form>
-          <div className="row">
+          <div className="provider-actions">
             <button disabled={busy} onClick={() => run(() => api.detect(ep.id))}>
               {busy ? 'Working…' : 'Refresh models'}
             </button>
             {!ep.isDefault && (
               <button disabled={busy} onClick={() => run(() => api.updateEndpoint(ep.id, { isDefault: true }))}>
-                Make default
+                Use this provider
               </button>
             )}
             {ep.hasKey && (
@@ -222,8 +281,8 @@ function EndpointCard({ ep, onChange, onError }: { ep: Endpoint; onChange: () =>
                 Remove key
               </button>
             )}
-            <button disabled={busy} className="danger" onClick={() => confirm(`Remove ${ep.name}?`) && run(() => api.deleteEndpoint(ep.id))}>
-              Remove endpoint
+            <button disabled={busy} className="is-danger" onClick={() => confirm(`Remove ${ep.name}?`) && run(() => api.deleteEndpoint(ep.id))}>
+              Remove provider
             </button>
           </div>
         </div>

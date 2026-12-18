@@ -1,16 +1,32 @@
-import type { Endpoint, HermioneEvent, Message, SessionDetail } from '@hermione/protocol';
+import type { Endpoint, FileRef, HermioneEvent, Message, Session, SessionDetail } from '@hermione/protocol';
+import { ArrowDown, ArrowRight, ChevronRight, FileText, FolderSearch, MessageCircle, PenLine, Table2 } from 'lucide-react';
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import Markdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
 import { api } from './api.ts';
 import type { Listen } from './App.tsx';
+import { Avatar, type AvatarState } from './Avatar.tsx';
+import { Composer } from './Composer.tsx';
+import { Prose } from './Prose.tsx';
+import { usePreference } from './preferences.ts';
 import { applyEvent } from './session-state.ts';
+import { Activity, Approval, Changes, FileCard } from './Steps.tsx';
+
+const SUGGESTIONS = [
+  { icon: PenLine, text: 'Help me shape an idea into a clear first draft' },
+  { icon: FolderSearch, text: 'Look through my folder and explain what is in it' },
+  { icon: FileText, text: 'Make a Word document about ' },
+  { icon: Table2, text: 'Make a spreadsheet to keep track of ' },
+];
 
 interface ChatProps {
   sessionId: string | undefined;
+  sessions: Session[];
   endpoint: Endpoint | undefined;
   ready: boolean;
   listen: Listen;
+  avatar: AvatarState;
+  onAvatar: (s: AvatarState) => void;
+  onOpenFile: (f: FileRef) => void;
+  onOpenChanges: (turnId: string) => void;
   onError: (m: string) => void;
 }
 
@@ -40,8 +56,9 @@ function useSession(sessionId: string | undefined, listen: Listen, onError: (m: 
     const stop = listen((e) => {
       if (e.type === 'core.ready') void load();
       if (e.sessionId !== sessionId) return;
-      if (e.type === 'turn.started' || e.type === 'turn.finished') void load();
-      else {
+      if (e.type === 'turn.started' || e.type === 'turn.finished' || e.type === 'session.changed') {
+        void load();
+      } else {
         waiting.current?.push(e);
         setDetail((d) => d && applyEvent(d, e));
       }
@@ -55,31 +72,59 @@ function useSession(sessionId: string | undefined, listen: Listen, onError: (m: 
   return { detail, load };
 }
 
-export function Chat({ sessionId, endpoint, ready, listen, onError }: ChatProps) {
+function avatarFor(detail: SessionDetail | undefined): AvatarState {
+  const last = detail?.messages.at(-1);
+  if (!last || last.role === 'user') return 'idle';
+  if (last.steps.some((s) => s.status === 'waiting')) return 'listening';
+  if (last.status === 'streaming') return last.text && !last.steps.some((s) => s.status === 'running') ? 'speaking' : 'thinking';
+  return last.status === 'failed' ? 'concerned' : 'idle';
+}
+
+export function Chat({ sessionId, sessions, endpoint, ready, listen, avatar, onAvatar, onOpenFile, onOpenChanges, onError }: ChatProps) {
   const { detail, load } = useSession(sessionId, listen, onError);
   const [draft, setDraft] = useState('');
+  const [files, setFiles] = useState<File[]>([]);
+  const [folder, setFolder] = useState('');
   const [sending, setSending] = useState(false);
+  const [following, setFollowing] = useState(true);
+  const [name] = usePreference('name');
   const scroller = useRef<HTMLDivElement>(null);
-  const atBottom = useRef(true);
+  const input = useRef<HTMLTextAreaElement>(null);
   const running = detail?.session.running ?? false;
   const canChat = Boolean(endpoint?.defaults.model);
+
+  // ---- Avatar: follows the reply, and is pleased for a moment when it is done ---------------
+  const mood = avatarFor(detail);
+  const wasRunning = useRef(false);
+  useEffect(() => {
+    const finished = wasRunning.current && !running && mood === 'idle' && detail?.messages.at(-1)?.status === 'done';
+    wasRunning.current = running;
+    onAvatar(finished ? 'happy' : mood);
+    if (!finished) return;
+    const timer = setTimeout(() => onAvatar('idle'), 4000);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mood, running]);
 
   // Follow the reply, unless the reader has scrolled up.
   useLayoutEffect(() => {
     const el = scroller.current;
-    if (el && atBottom.current) el.scrollTop = el.scrollHeight;
-  }, [detail]);
+    if (el && following) el.scrollTop = el.scrollHeight;
+  }, [detail, following]);
 
   const send = async () => {
-    const text = draft.trim();
-    if (!text || sending || running) return;
+    const text = draft.trim() || (files.length ? 'Please look at the attached files.' : '');
+    if (!text || sending || running || !canChat) return;
     setSending(true);
-    atBottom.current = true;
+    setFollowing(true);
     let created: string | undefined;
     try {
       const id = sessionId ?? (created = (await api.createSession()).id);
-      await api.startTurn(id, { text });
+      if (created && folder) await api.updateSession(id, { folder });
+      const sent = await Promise.all(files.map((f) => api.upload(id, f)));
+      await api.startTurn(id, { text, ...(sent.length ? { files: sent.map((f) => f.path) } : {}) });
       setDraft('');
+      setFiles([]);
       if (created) location.hash = `#/chat/${created}`;
       else await load();
     } catch (err) {
@@ -90,120 +135,185 @@ export function Chat({ sessionId, endpoint, ready, listen, onError }: ChatProps)
     }
   };
 
+  const changeFolder = async (next: string) => {
+    if (!sessionId) return setFolder(next);
+    await api.updateSession(sessionId, { folder: next });
+  };
+
+  const composer = (
+    <Composer
+      input={input}
+      welcome={!sessionId}
+      draft={draft}
+      onDraft={setDraft}
+      files={files}
+      onFiles={setFiles}
+      folder={detail?.session.folder ?? folder}
+      onFolder={changeFolder}
+      endpoint={endpoint}
+      running={running}
+      canSend={!sending && canChat && Boolean(draft.trim() || files.length)}
+      onSend={() => void send()}
+      onStop={() => sessionId && void api.cancelTurn(sessionId).catch((err: Error) => onError(err.message))}
+      onError={onError}
+    />
+  );
+
+  if (!sessionId) {
+    const hour = new Date().getHours();
+    const greeting = hour < 5 ? 'Good night' : hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
+    const recent = sessions.slice(0, 3);
+    return (
+      <section className="welcome-view">
+        <div className="welcome-center">
+          <Avatar state={avatar} large />
+          <h1>
+            {greeting}
+            {name && `, ${name}`}
+            <span>.</span>
+          </h1>
+          <p className="welcome-subtitle">What would you like to work on?</p>
+          {ready && !canChat && (
+            <p className="welcome-setup">
+              First, <a href="#/settings">connect a model</a>.
+            </p>
+          )}
+          {composer}
+          <div className="suggestion-grid">
+            {SUGGESTIONS.map(({ icon: Icon, text }) => (
+              <button
+                key={text}
+                className="suggestion"
+                onClick={() => {
+                  setDraft(text);
+                  input.current?.focus();
+                }}
+              >
+                <Icon size={16} />
+                <span>{text.endsWith(' ') ? `${text.trim()}…` : text}</span>
+                <ArrowRight size={14} className="suggestion-arrow" />
+              </button>
+            ))}
+          </div>
+          {recent.length > 0 && (
+            <div className="welcome-recent">
+              <h2 className="recent-heading">Recent chats</h2>
+              <div className="recent-chats">
+                {recent.map((s) => (
+                  <a key={s.id} href={`#/chat/${s.id}`}>
+                    <span className="recent-icon">
+                      <MessageCircle size={15} />
+                    </span>
+                    <span>
+                      <strong>{s.title}</strong>
+                      <small>{new Date(s.updatedAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}</small>
+                    </span>
+                    <ChevronRight size={15} />
+                  </a>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      </section>
+    );
+  }
+
   return (
-    <div className="chat">
+    <section className="conversation-layout">
       <div
-        className="messages"
+        className="conversation-scroll"
         ref={scroller}
         onScroll={(e) => {
           const el = e.currentTarget;
-          atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
+          setFollowing(el.scrollHeight - el.scrollTop - el.clientHeight < 60);
         }}
       >
-        {!sessionId && (
-          <div className="empty">
-            <h2>What can I help with?</h2>
-            {ready && !canChat && (
-              <p>
-                First, <a href="#/endpoints">add a model endpoint</a> and pick a model.
-              </p>
-            )}
-          </div>
-        )}
-        {detail?.messages.map((m) => (
-          <Bubble key={m.id} message={m} />
-        ))}
+        <div className="conversation">
+          {detail?.messages.map((m, i) => (
+            <MessageRow
+              key={m.id}
+              message={m}
+              sessionId={sessionId}
+              avatar={i === detail.messages.length - 1 ? avatar : 'idle'}
+              onOpenFile={onOpenFile}
+              onOpenChanges={onOpenChanges}
+              onError={onError}
+            />
+          ))}
+        </div>
       </div>
-      <form
-        className="composer"
-        onSubmit={(e) => {
-          e.preventDefault();
-          void send();
-        }}
-      >
-        <textarea
-          aria-label="Message Hermione"
-          placeholder="Message Hermione"
-          rows={1}
-          autoFocus
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          onKeyDown={(e) => {
-            // isComposing: Enter is picking a word in an input method, not sending.
-            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-              e.preventDefault();
-              void send();
-            }
-          }}
-        />
-        {running && sessionId ? (
-          <button type="button" onClick={() => void api.cancelTurn(sessionId).catch((err: Error) => onError(err.message))}>
-            Stop
-          </button>
-        ) : (
-          <button type="submit" disabled={sending || !draft.trim() || !canChat}>
-            Send
+      <div className="composer-dock">
+        {!following && (
+          <button className="jump-latest" onClick={() => setFollowing(true)}>
+            <ArrowDown size={14} /> Jump to latest
           </button>
         )}
-      </form>
-      {endpoint?.defaults.model && (
-        <p className="hint under">
-          {endpoint.defaults.model} on {endpoint.name}
-        </p>
-      )}
-    </div>
+        {composer}
+      </div>
+    </section>
   );
 }
 
-const Bubble = memo(function Bubble({ message: m }: { message: Message }) {
-  if (m.role === 'user') return <div className="msg user">{m.text}</div>;
-  const streaming = m.status === 'streaming';
-  return (
-    <article className="msg assistant">
-      {m.thinking && (
-        <details className="thinking">
-          <summary>{streaming && !m.text ? 'Thinking…' : 'Thinking'}</summary>
-          <p>{m.thinking}</p>
-        </details>
-      )}
-      {m.text && (
-        <div className="prose">
-          <Markdown
-            remarkPlugins={[remarkGfm]}
-            components={{
-              a: ({ href, children }) => (
-                <a href={href} target="_blank" rel="noreferrer noopener">
-                  {children}
-                </a>
-              ),
-              // Loading an image would tell its server that this message was read.
-              img: ({ src, alt }) => (
-                <a href={typeof src === 'string' ? src : undefined} target="_blank" rel="noreferrer noopener">
-                  {alt || 'Image'}
-                </a>
-              ),
-            }}
-          >
-            {m.text}
-          </Markdown>
+interface RowProps {
+  message: Message;
+  sessionId: string;
+  avatar: AvatarState;
+  onOpenFile: (f: FileRef) => void;
+  onOpenChanges: (turnId: string) => void;
+  onError: (m: string) => void;
+}
+
+/** Memoised: while one reply streams, the rest of the conversation is not drawn again. */
+const MessageRow = memo(function MessageRow({ message: m, sessionId, avatar, onOpenFile, onOpenChanges, onError }: RowProps) {
+  if (m.role === 'user') {
+    return (
+      <div className="message-row user">
+        <div className="message-content">
+          <div className="user-bubble">{m.text}</div>
+          {m.files.length > 0 && (
+            <div className="user-files">
+              {m.files.map((f) => (
+                <FileCard key={f.path} file={f} sessionId={sessionId} onOpen={onOpenFile} />
+              ))}
+            </div>
+          )}
         </div>
-      )}
-      {streaming && !m.text && !m.thinking && (
-        <p className="hint" role="status">
-          Waiting for the model…
-        </p>
-      )}
-      {m.status === 'cancelled' && <p className="hint">Stopped.</p>}
-      {m.error && (
-        <p className="error" role="alert">
-          {m.error}
-        </p>
-      )}
-      {m.status === 'done' && m.stats && (
-        <p className="hint">
-          {m.model} · {(m.stats.totalMs / 1000).toFixed(1)} s
-        </p>
-      )}
+      </div>
+    );
+  }
+  const streaming = m.status === 'streaming';
+  // A file saved twice in one turn is one file.
+  const made = [...new Map(m.steps.filter((s) => s.group === 'edit').flatMap((s) => s.files ?? []).map((f) => [f.path, f])).values()].filter(
+    (f) => !m.changes.find((c) => c.path === f.path)?.undone,
+  );
+  return (
+    <article className="message-row assistant">
+      <Avatar state={avatar} />
+      <div className="message-content">
+        <Activity message={m} />
+        {m.text && <Prose text={m.text} streaming={streaming} />}
+        {m.steps
+          .filter((s) => s.status === 'waiting')
+          .map((s) => (
+            <Approval key={s.id} step={s} sessionId={sessionId} onError={onError} />
+          ))}
+        {made.map((f) => (
+          <FileCard key={f.path} file={f} sessionId={sessionId} onOpen={onOpenFile} />
+        ))}
+        {!streaming && m.changes.length > 0 && <Changes message={m} sessionId={sessionId} onOpen={onOpenChanges} onError={onError} />}
+        {m.status === 'cancelled' && <p className="message-note">Stopped.</p>}
+        {m.error && (
+          <p className={m.status === 'failed' ? 'message-error' : 'message-note'} role={m.status === 'failed' ? 'alert' : undefined}>
+            {m.error}
+          </p>
+        )}
+        {m.status === 'done' && m.stats && (
+          <p className="message-meta">
+            {m.model} · {(m.stats.totalMs / 1000).toFixed(1)} s
+          </p>
+        )}
+      </div>
     </article>
   );
 });

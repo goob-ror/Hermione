@@ -141,6 +141,11 @@ describe('file tools', () => {
     await expect(prepareCall('fs_read', '{}', ctx)).rejects.toThrow(/path/);
   });
 
+  it('says where a missing file is', async () => {
+    await expect(call('fs_read', { path: 'attachments/B.ts' })).rejects.toThrow(/no file attachments\/B.ts. Found instead: src\/b.ts/);
+    await expect(call('fs_read', { path: 'note.txt' })).rejects.toThrow(/Found instead: attachments\/note.txt/);
+  });
+
   it('pages long text', () => {
     const text = Array.from({ length: 5000 }, (_, i) => `line ${i + 1}`).join('\n');
     expect(page(text)).toMatch(/Continue with offset 2001/);

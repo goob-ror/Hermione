@@ -94,7 +94,7 @@ export const shellRun = tool({
   }),
   async prepare({ command, timeout = 120 }, ctx) {
     return {
-      title: 'Run a command',
+      title: `Run ${command.trim().split('\n')[0]!.slice(0, 80)}`,
       approval: {
         reason: `Runs on your computer with your permissions, starting in ${ctx.workspace.folder}. Commands cannot be undone from here.`,
         preview: command,

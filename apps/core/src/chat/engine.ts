@@ -7,7 +7,7 @@ import { definitions, findTool, prepareCall } from '../tools/registry.ts';
 import type { Pack, PreparedCall, ToolContext } from '../tools/types.ts';
 import { fileRef, ToolError, Workspace } from '../tools/workspace.ts';
 import { buildContext, room, sizeOf, TokenRatio } from './context.ts';
-import { ModelError, streamModel, type ChatMessage, type ToolCall } from './model.ts';
+import { ModelError, streamModel, withoutNative, type ChatMessage, type ToolCall } from './model.ts';
 import { systemPrompt } from './prompt.ts';
 import { NEW_TITLE, withFiles, type ChatStore, type MessagePatch } from './store.ts';
 import { ThinkSplitter, type Split } from './think-split.ts';
@@ -35,6 +35,8 @@ interface LiveTurn {
   transcript: ChatMessage[];
   /** Steps waiting for a yes or no, by call id. */
   waiting: Map<string, (decision: ApprovalDecision['decision']) => void>;
+  /** Time spent waiting for the user, which is not time she worked. */
+  waitedMs: number;
   abort: AbortController;
   done: Promise<void>;
 }
@@ -49,6 +51,7 @@ interface SessionMemory {
 interface Round {
   text: string;
   calls: ToolCall[];
+  native?: object[];
 }
 
 export interface ChatEngineDeps {
@@ -134,6 +137,7 @@ export class ChatEngine {
       steps: [],
       transcript: [],
       waiting: new Map(),
+      waitedMs: 0,
       abort: new AbortController(),
       done: Promise.resolve(),
     };
@@ -251,6 +255,7 @@ export class ChatEngine {
           if (chunk.type === 'model') servedModel = chunk.model;
           else if (chunk.type === 'finish') finish = chunk.reason;
           else if (chunk.type === 'calls') round.calls = chunk.calls;
+          else if (chunk.type === 'native') round.native = chunk.native;
           else if (chunk.type === 'usage') {
             outTokens += chunk.outTokens;
             this.ratio.learn(model, sizeOf(messages) + toolChars, chunk.inTokens);
@@ -294,7 +299,7 @@ export class ChatEngine {
         // Some servers number their calls from the start again in every round.
         const used = new Set(turn.steps.map((step) => step.id));
         round.calls = round.calls.map((c) => (used.has(c.id) ? { ...c, id: `${c.id}_${n}` } : c));
-        turn.transcript.push({ role: 'assistant', content: round.text, ...(round.calls.length ? { tool_calls: round.calls } : {}) });
+        turn.transcript.push({ role: 'assistant', content: round.text, ...(round.calls.length ? { tool_calls: round.calls } : {}), ...(round.native ? { native: round.native } : {}) });
         if (!round.calls.length) break;
         if (n > MAX_ROUNDS) throw new ModelError(`I stopped after ${MAX_ROUNDS} rounds of steps without finishing. Tell me to continue if you want.`);
         await this.runCalls(turn, round.calls, ctx, memory);
@@ -328,7 +333,7 @@ export class ChatEngine {
       error: error ?? note,
       transcript: closeCalls(turn.transcript),
       stats: {
-        totalMs: Math.round(performance.now() - started),
+        totalMs: Math.round(performance.now() - started - turn.waitedMs),
         ...(answerMs !== undefined ? { answerMs } : {}),
         ...(outTokens ? { outTokens } : {}),
       } satisfies MessageStats,
@@ -380,7 +385,9 @@ export class ChatEngine {
         let decision: string = 'remembered';
         if (!memory.allowed.has(ask.key)) {
           this.update(turn, { ...step, status: 'waiting' });
+          const asked = performance.now();
           decision = await this.waitFor(turn, call.id, ctx.signal);
+          turn.waitedMs += performance.now() - asked;
         }
         store.audit(turn.sessionId, turn.turnId, step, decision);
         if (decision === 'always') memory.allowed.add(ask.key);
@@ -418,6 +425,7 @@ export class ChatEngine {
 /** Models refuse a history in which a tool call has no result, which is what stopping a turn
  * halfway leaves behind. */
 function closeCalls(transcript: ChatMessage[]): ChatMessage[] {
+  transcript = transcript.map(withoutNative);
   const answered = new Set(transcript.flatMap((m) => (m.role === 'tool' ? [m.tool_call_id] : [])));
   const open = transcript.flatMap((m) => ('tool_calls' in m ? (m.tool_calls ?? []) : [])).filter((c) => !answered.has(c.id));
   return [...transcript, ...open.map((c) => ({ role: 'tool' as const, tool_call_id: c.id, content: 'The user stopped before this step finished.' }))];

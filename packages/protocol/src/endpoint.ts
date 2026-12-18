@@ -31,6 +31,8 @@ export const EndpointDefaults = Type.Object(
     model: Type.Optional(Type.String({ minLength: 1 })),
     thinking: Thinking,
     effort: Effort,
+    /** Used when `model` is out of quota or unavailable. Empty means none. */
+    fallbackModel: Type.Optional(Type.String()),
   },
   { $id: 'EndpointDefaults', additionalProperties: false },
 );

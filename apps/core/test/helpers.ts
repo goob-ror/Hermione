@@ -1,4 +1,7 @@
 import type { FastifyInstance } from 'fastify';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { CoreConfig } from '../src/config.ts';
 import { openDb } from '../src/db.ts';
 import { EventBus } from '../src/events.ts';
@@ -9,7 +12,7 @@ export const TOKEN = 'test-token-'.padEnd(43, 'x');
 export const config: CoreConfig = {
   host: '127.0.0.1',
   port: 7420,
-  dataDir: ':memory:',
+  dataDir: mkdtempSync(join(tmpdir(), 'hermione-core-')),
   webOrigins: ['http://127.0.0.1:5173'],
 };
 

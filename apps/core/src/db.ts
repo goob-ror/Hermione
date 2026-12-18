@@ -40,6 +40,33 @@ const MIGRATIONS: string[] = [
      created_at TEXT NOT NULL
    );
    CREATE INDEX messages_by_session ON messages(session_id)`,
+  `ALTER TABLE sessions ADD COLUMN folder TEXT NOT NULL DEFAULT '';
+   ALTER TABLE messages ADD COLUMN steps TEXT NOT NULL DEFAULT '[]';
+   ALTER TABLE messages ADD COLUMN files TEXT NOT NULL DEFAULT '[]';
+   ALTER TABLE messages ADD COLUMN transcript TEXT;
+   CREATE INDEX messages_by_turn ON messages(turn_id);
+   CREATE TABLE changes (
+     turn_id TEXT NOT NULL,
+     path TEXT NOT NULL,
+     abs TEXT NOT NULL,
+     before BLOB,
+     after_hash TEXT NOT NULL,
+     diff TEXT NOT NULL,
+     added INTEGER NOT NULL,
+     removed INTEGER NOT NULL,
+     undone INTEGER NOT NULL DEFAULT 0,
+     PRIMARY KEY (turn_id, abs)
+   );
+   CREATE TABLE audit (
+     id INTEGER PRIMARY KEY,
+     at TEXT NOT NULL,
+     session_id TEXT NOT NULL,
+     turn_id TEXT NOT NULL,
+     tool TEXT NOT NULL,
+     title TEXT NOT NULL,
+     preview TEXT,
+     decision TEXT NOT NULL
+   )`,
 ];
 
 /** Opens the database in `dataDir`, or an in-memory one when `dataDir` is ':memory:'. */

@@ -1,36 +1,65 @@
-import type { Endpoint, Message, MessageStats, TurnStart } from '@hermione/protocol';
+import type { ApprovalDecision, Endpoint, FileRef, Message, MessageStats, Step, TurnStart } from '@hermione/protocol';
 import { randomUUID } from 'node:crypto';
+import { stat } from 'node:fs/promises';
 import type { EndpointStore } from '../endpoints/store.ts';
 import type { EventBus } from '../events.ts';
-import { buildContext } from './context.ts';
-import { ModelError, streamModel } from './model.ts';
-import { NEW_TITLE, type ChatStore } from './store.ts';
+import { definitions, findTool, prepareCall } from '../tools/registry.ts';
+import type { Pack, PreparedCall, ToolContext } from '../tools/types.ts';
+import { fileRef, ToolError, Workspace } from '../tools/workspace.ts';
+import { buildContext, room, sizeOf, TokenRatio } from './context.ts';
+import { ModelError, streamModel, type ChatMessage, type ToolCall } from './model.ts';
+import { systemPrompt } from './prompt.ts';
+import { NEW_TITLE, withFiles, type ChatStore, type MessagePatch } from './store.ts';
 import { ThinkSplitter, type Split } from './think-split.ts';
 
 /** Clients get at most one update per kind in this time, however fast the model writes. */
 const FLUSH_MS = 40;
 /** How often a reply in progress is saved, so a crash loses little. */
 const SAVE_MS = 1000;
+/** Model requests in one turn. */
+const MAX_ROUNDS = 50;
+/** Read-only steps of one round that run at the same time. */
+const PARALLEL = 4;
+/** What a client is sent of a step's result. The model gets all of it. */
+const SHOWN_OUTPUT = 8000;
 
 interface LiveTurn {
   turnId: string;
   sessionId: string;
   messageId: string;
+  traceId: string;
   /** What clients have been sent so far. */
   text: string;
   thinking: string;
+  steps: Step[];
+  transcript: ChatMessage[];
+  /** Steps waiting for a yes or no, by call id. */
+  waiting: Map<string, (decision: ApprovalDecision['decision']) => void>;
   abort: AbortController;
   done: Promise<void>;
+}
+
+/** What lasts as long as the core runs, per session. */
+interface SessionMemory {
+  packs: Set<Pack>;
+  allowed: Set<string>;
+  seen: Map<string, string>;
+}
+
+interface Round {
+  text: string;
+  calls: ToolCall[];
 }
 
 export interface ChatEngineDeps {
   store: ChatStore;
   endpoints: EndpointStore;
   events: EventBus;
+  dataDir: string;
   fetch?: typeof fetch;
 }
 
-function refuse(statusCode: number, code: string, message: string): Error {
+export function refuse(statusCode: number, code: string, message: string): Error {
   return Object.assign(new Error(message), { statusCode, code });
 }
 
@@ -39,11 +68,17 @@ function titleFrom(text: string): string {
   return line.length > 60 ? `${line.slice(0, 59).trimEnd()}…` : line;
 }
 
+function clip(text: string): string {
+  return text.length > SHOWN_OUTPUT ? `${text.slice(0, SHOWN_OUTPUT)}\n… ${text.length - SHOWN_OUTPUT} more characters` : text;
+}
+
 /** Runs turns. A turn belongs to the core, not to the page that started it: closing the page
  * does not stop it. One turn at a time per session. */
 export class ChatEngine {
   private readonly deps: ChatEngineDeps;
   private readonly live = new Map<string, LiveTurn>();
+  private readonly memory = new Map<string, SessionMemory>();
+  private readonly ratio = new TokenRatio();
 
   constructor(deps: ChatEngineDeps) {
     this.deps = deps;
@@ -58,14 +93,13 @@ export class ChatEngine {
     const turn = this.live.get(sessionId);
     return this.deps.store
       .messages(sessionId)
-      .map((m) => (turn && m.id === turn.messageId ? { ...m, text: turn.text, thinking: turn.thinking } : m));
+      .map((m) => (turn && m.id === turn.messageId ? { ...m, text: turn.text, thinking: turn.thinking, steps: turn.steps } : m));
   }
 
-  start(sessionId: string, input: TurnStart, traceId: string): string {
-    const { store, endpoints, events } = this.deps;
+  async start(sessionId: string, input: TurnStart, traceId: string): Promise<string> {
+    const { store, endpoints, events, dataDir } = this.deps;
     const session = store.get(sessionId);
     if (!session) throw refuse(404, 'not_found', 'No session with that id.');
-    if (this.live.has(sessionId)) throw refuse(409, 'turn_running', 'Hermione is still answering. Stop her first or wait.');
     const text = input.text.trim();
     if (!text) throw refuse(400, 'empty_message', 'The message is empty.');
     const endpoint = endpoints.getDefault();
@@ -73,18 +107,47 @@ export class ChatEngine {
     const model = input.model ?? endpoint.defaults.model;
     if (!model) throw refuse(409, 'no_model', `Pick a model for ${endpoint.name} first.`);
 
+    const workspace = new Workspace(session.folder, sessionId, dataDir);
+    const files: FileRef[] = [];
+    for (const path of input.files ?? []) {
+      const at = await workspace.locate(path).catch(() => undefined);
+      const info = at && (await stat(at.abs).catch(() => undefined));
+      if (!at || !info?.isFile()) throw refuse(400, 'no_file', `${path} is not here any more. Attach it again.`);
+      files.push(fileRef(at, info.size));
+    }
+    // Checked last: nothing below waits, so two requests cannot both get through.
+    if (this.live.has(sessionId)) throw refuse(409, 'turn_running', 'Hermione is still answering. Stop her first or wait.');
+
     const turnId = randomUUID();
-    store.addMessage(sessionId, turnId, 'user', text, 'done');
+    const earlier = store.exchanges(sessionId);
+    store.addMessage(sessionId, turnId, 'user', text, 'done', files);
     if (session.title === NEW_TITLE) store.rename(sessionId, titleFrom(text));
-    const history = store.messages(sessionId);
     const messageId = store.addMessage(sessionId, turnId, 'assistant', '', 'streaming');
 
-    const turn: LiveTurn = { turnId, sessionId, messageId, text: '', thinking: '', abort: new AbortController(), done: Promise.resolve() };
+    const turn: LiveTurn = {
+      turnId,
+      sessionId,
+      messageId,
+      traceId,
+      text: '',
+      thinking: '',
+      steps: [],
+      transcript: [],
+      waiting: new Map(),
+      abort: new AbortController(),
+      done: Promise.resolve(),
+    };
     this.live.set(sessionId, turn);
     events.emit('turn.started', { turnId }, { sessionId, traceId });
     events.emit('session.changed', { change: 'updated' }, { sessionId, traceId });
-    turn.done = this.run(turn, endpoint, model, input, history, traceId);
+    turn.done = this.run(turn, endpoint, model, input, earlier, { role: 'user', content: withFiles(text, files) }, workspace);
     return turnId;
+  }
+
+  decide(sessionId: string, callId: string, decision: ApprovalDecision['decision']): void {
+    const answer = this.live.get(sessionId)?.waiting.get(callId);
+    if (!answer) throw refuse(409, 'not_waiting', 'That step is not waiting for an answer any more.');
+    answer(decision);
   }
 
   /** Stops the running turn, if any, and waits until it is saved. */
@@ -98,16 +161,47 @@ export class ChatEngine {
     await Promise.all([...this.live.keys()].map((id) => this.cancel(id)));
   }
 
-  private async run(turn: LiveTurn, endpoint: Endpoint, model: string, input: TurnStart, history: Message[], traceId: string): Promise<void> {
+  /** Forgets what was allowed and read, when a session goes away or moves to another folder. */
+  forget(sessionId: string): void {
+    this.memory.delete(sessionId);
+  }
+
+  private remember(sessionId: string): SessionMemory {
+    let m = this.memory.get(sessionId);
+    if (!m) this.memory.set(sessionId, (m = { packs: new Set(), allowed: new Set(), seen: new Map() }));
+    return m;
+  }
+
+  private async run(
+    turn: LiveTurn,
+    endpoint: Endpoint,
+    firstModel: string,
+    input: TurnStart,
+    earlier: ChatMessage[][],
+    question: ChatMessage,
+    workspace: Workspace,
+  ): Promise<void> {
     const { store, endpoints, events } = this.deps;
-    const meta = { sessionId: turn.sessionId, traceId };
+    const meta = { sessionId: turn.sessionId, traceId: turn.traceId };
+    const signal = turn.abort.signal;
     const started = performance.now();
-    const splitter = new ThinkSplitter();
+    const memory = this.remember(turn.sessionId);
+    const ctx: ToolContext = {
+      workspace,
+      changes: store.newChanges(turn.turnId),
+      seen: memory.seen,
+      signal,
+      loadPack: (pack) => memory.packs.add(pack),
+    };
+    const system = systemPrompt(workspace.folder);
     const pending: Split = { text: '', thinking: '' };
+    let model = firstModel;
     let servedModel = model;
     let answerMs: number | undefined;
-    let outTokens: number | undefined;
+    let outTokens = 0;
     let finish: string | undefined;
+    let note: string | undefined;
+    let shrink = 1;
 
     const add = (part: Split) => {
       if (part.text) answerMs ??= Math.round(performance.now() - started);
@@ -123,32 +217,91 @@ export class ChatEngine {
         events.emit(type, { turnId: turn.turnId, delta }, meta);
       }
     };
-    const save = (status: Message['status'], error?: string, stats?: MessageStats) =>
-      store.saveMessage(turn.messageId, { text: turn.text, thinking: turn.thinking, status, error, model: servedModel, stats });
+    const save = (status: Message['status'], more: Partial<MessagePatch> = {}) =>
+      store.saveMessage(turn.messageId, { text: turn.text, thinking: turn.thinking, steps: turn.steps, model: servedModel, status, ...more });
 
-    const flushTimer = setInterval(flush, FLUSH_MS);
-    const saveTimer = setInterval(() => save('streaming'), SAVE_MS);
-    let status: 'done' | 'cancelled' | 'failed' = 'done';
-    let error: string | undefined;
-    try {
+    /** One request to the model, shown as it arrives. */
+    const ask = async (withTools: boolean): Promise<Round> => {
+      const tools = withTools ? definitions(memory.packs) : [];
+      const toolChars = JSON.stringify(tools).length;
+      const window = endpoint.models.find((m) => m.id === model)?.contextWindow;
+      const messages = buildContext(system, earlier, [question, ...turn.transcript], room(window, this.ratio.get(model), toolChars) * shrink);
+      const splitter = new ThinkSplitter();
+      const round: Round = { text: '', calls: [] };
+      const show = (part: Split) => {
+        // Text after a step starts a new paragraph.
+        if (part.text && !round.text && (turn.text || pending.text)) part = { ...part, text: `\n\n${part.text}` };
+        round.text += part.text;
+        add(part);
+      };
+      finish = undefined;
       const stream = streamModel({
         endpoint,
         apiKey: endpoints.keyFor(endpoint.id),
         model,
         thinking: input.thinking ?? endpoint.defaults.thinking,
         effort: input.effort ?? endpoint.defaults.effort,
-        messages: buildContext(history, endpoint.models.find((m) => m.id === model)?.contextWindow),
-        signal: turn.abort.signal,
+        messages,
+        tools,
+        signal,
         ...(this.deps.fetch ? { fetch: this.deps.fetch } : {}),
       });
-      for await (const chunk of stream) {
-        if (chunk.type === 'model') servedModel = chunk.model;
-        else if (chunk.type === 'usage') outTokens = chunk.outTokens;
-        else if (chunk.type === 'finish') finish = chunk.reason;
-        else add(chunk.type === 'text' ? splitter.push(chunk.delta) : { text: '', thinking: chunk.delta });
+      try {
+        for await (const chunk of stream) {
+          if (chunk.type === 'model') servedModel = chunk.model;
+          else if (chunk.type === 'finish') finish = chunk.reason;
+          else if (chunk.type === 'calls') round.calls = chunk.calls;
+          else if (chunk.type === 'usage') {
+            outTokens += chunk.outTokens;
+            this.ratio.learn(model, sizeOf(messages) + toolChars, chunk.inTokens);
+          } else show(chunk.type === 'text' ? splitter.push(chunk.delta) : { text: '', thinking: chunk.delta });
+        }
+      } finally {
+        show(splitter.end());
+        flush();
+      }
+      return { ...round, text: round.text.trim() };
+    };
+
+    /** `ask`, with one try at a shorter request and one at the fallback model. */
+    const askSafely = async (withTools: boolean): Promise<Round> => {
+      for (;;) {
+        const before = turn.text.length;
+        try {
+          return await ask(withTools);
+        } catch (err) {
+          if (!(err instanceof ModelError) || signal.aborted || turn.text.length > before) throw err;
+          const fallback = endpoint.defaults.fallbackModel;
+          if (err.kind === 'too_long' && shrink === 1) {
+            shrink = 0.5;
+          } else if (err.kind === 'unavailable' && fallback && fallback !== model) {
+            note = `${err.message.split(' It said:')[0]} I used ${fallback} instead.`;
+            model = servedModel = fallback;
+          } else {
+            throw err;
+          }
+        }
+      }
+    };
+
+    const flushTimer = setInterval(flush, FLUSH_MS);
+    const saveTimer = setInterval(() => save('streaming'), SAVE_MS);
+    let status: 'done' | 'cancelled' | 'failed' = 'done';
+    let error: string | undefined;
+    try {
+      for (let n = 1; ; n++) {
+        const round = await askSafely(n <= MAX_ROUNDS);
+        // Some servers number their calls from the start again in every round.
+        const used = new Set(turn.steps.map((step) => step.id));
+        round.calls = round.calls.map((c) => (used.has(c.id) ? { ...c, id: `${c.id}_${n}` } : c));
+        turn.transcript.push({ role: 'assistant', content: round.text, ...(round.calls.length ? { tool_calls: round.calls } : {}) });
+        if (!round.calls.length) break;
+        if (n > MAX_ROUNDS) throw new ModelError(`I stopped after ${MAX_ROUNDS} rounds of steps without finishing. Tell me to continue if you want.`);
+        await this.runCalls(turn, round.calls, ctx, memory);
+        if (turn.text || pending.text) finish = undefined;
       }
     } catch (err) {
-      if (turn.abort.signal.aborted) {
+      if (signal.aborted) {
         status = 'cancelled';
       } else {
         status = 'failed';
@@ -158,22 +311,114 @@ export class ChatEngine {
       clearInterval(flushTimer);
       clearInterval(saveTimer);
     }
-    add(splitter.end());
     flush();
+    for (const s of turn.steps) if (s.status === 'waiting' || s.status === 'running') this.update(turn, { ...s, status: 'failed' });
     if (status === 'done' && !turn.text.trim()) {
-      status = 'failed';
-      error = turn.thinking ? 'The model thought about it but gave no answer. Try again.' : 'The model sent an empty answer. Try again.';
+      if (turn.steps.length) {
+        note ??= 'The model finished its steps without writing an answer.';
+      } else {
+        status = 'failed';
+        error = turn.thinking ? 'The model thought about it but gave no answer. Try again.' : 'The model sent an empty answer. Try again.';
+      }
     } else if (status === 'done' && finish === 'length') {
-      error = 'This answer was cut off: it reached the model’s length limit.';
+      note = 'This answer was cut off: it reached the model’s length limit.';
     }
 
-    save(status, error, {
-      totalMs: Math.round(performance.now() - started),
-      ...(answerMs !== undefined ? { answerMs } : {}),
-      ...(outTokens !== undefined ? { outTokens } : {}),
+    save(status, {
+      error: error ?? note,
+      transcript: closeCalls(turn.transcript),
+      stats: {
+        totalMs: Math.round(performance.now() - started),
+        ...(answerMs !== undefined ? { answerMs } : {}),
+        ...(outTokens ? { outTokens } : {}),
+      } satisfies MessageStats,
     });
     this.live.delete(turn.sessionId);
     events.emit('turn.finished', { turnId: turn.turnId, outcome: status === 'done' ? 'plain' : status }, meta);
     events.emit('session.changed', { change: 'updated' }, meta);
   }
+
+  /** Adds or replaces a step and tells clients. */
+  private update(turn: LiveTurn, step: Step): void {
+    const i = turn.steps.findIndex((s) => s.id === step.id);
+    turn.steps = i < 0 ? [...turn.steps, step] : turn.steps.with(i, step);
+    this.deps.events.emit('step.changed', { turnId: turn.turnId, step }, { sessionId: turn.sessionId, traceId: turn.traceId });
+  }
+
+  /** Runs the calls of one round. Neighbouring read-only calls run together; everything else
+   * runs alone and in order, because a later step may depend on it. */
+  private async runCalls(turn: LiveTurn, calls: ToolCall[], ctx: ToolContext, memory: SessionMemory): Promise<void> {
+    for (let i = 0; i < calls.length; ) {
+      const batch = [calls[i++]!];
+      const reads = (c: ToolCall) => findTool(c.function.name)?.group === 'read';
+      while (reads(batch[0]!) && i < calls.length && batch.length < PARALLEL && reads(calls[i]!)) batch.push(calls[i++]!);
+      const results = await Promise.all(batch.map((c) => this.runCall(turn, c, ctx, memory)));
+      ctx.signal.throwIfAborted();
+      batch.forEach((c, at) => turn.transcript.push({ role: 'tool', tool_call_id: c.id, content: results[at]! }));
+    }
+  }
+
+  /** Runs one call and returns what the model is told. Only stopping the turn throws. */
+  private async runCall(turn: LiveTurn, call: ToolCall, ctx: ToolContext, memory: SessionMemory): Promise<string> {
+    const { name, arguments: args } = call.function;
+    const { store } = this.deps;
+    let step: Step = { id: call.id, tool: name, group: findTool(name)?.group ?? 'other', title: `Use ${name || 'a tool'}`, status: 'running' };
+    let started = performance.now();
+    const ms = () => Math.round(performance.now() - started);
+    try {
+      // The same call three times in a row means the model is stuck.
+      const same = turn.transcript.flatMap((m) => ('tool_calls' in m ? (m.tool_calls ?? []) : [])).slice(-3);
+      if (same.length === 3 && same.every((c) => c.function.name === name && c.function.arguments === args)) {
+        throw new ToolError('You made this exact call twice already. Use its earlier result, or try something different.');
+      }
+      const ready: PreparedCall = await prepareCall(name, args, ctx);
+      ctx.signal.throwIfAborted();
+      step = { ...step, title: ready.title };
+      const ask = ready.approval;
+      if (ask) {
+        step = { ...step, reason: ask.reason, ...(ask.preview ? { preview: ask.preview } : {}) };
+        let decision: string = 'remembered';
+        if (!memory.allowed.has(ask.key)) {
+          this.update(turn, { ...step, status: 'waiting' });
+          decision = await this.waitFor(turn, call.id, ctx.signal);
+        }
+        store.audit(turn.sessionId, turn.turnId, step, decision);
+        if (decision === 'always') memory.allowed.add(ask.key);
+        if (decision === 'deny') {
+          this.update(turn, { ...step, status: 'denied' });
+          return 'The user said no to this step. It was not done.';
+        }
+      }
+      started = performance.now();
+      this.update(turn, { ...step, status: 'running' });
+      const result = await ready.run();
+      this.update(turn, { ...step, status: 'done', ms: ms(), output: clip(result.output ?? result.text), ...(result.files?.length ? { files: result.files } : {}) });
+      return result.text;
+    } catch (err) {
+      ctx.signal.throwIfAborted();
+      const message = err instanceof ToolError ? err.message : `${name} failed: ${err instanceof Error ? err.message : 'unknown error'}`;
+      this.update(turn, { ...step, status: 'failed', ms: ms(), output: message });
+      return `Error: ${message}`;
+    }
+  }
+
+  private waitFor(turn: LiveTurn, callId: string, signal: AbortSignal): Promise<ApprovalDecision['decision']> {
+    return new Promise((resolve, reject) => {
+      const stop = () => reject(signal.reason);
+      signal.addEventListener('abort', stop, { once: true });
+      turn.waiting.set(callId, (decision) => {
+        turn.waiting.delete(callId);
+        signal.removeEventListener('abort', stop);
+        resolve(decision);
+      });
+    });
+  }
+}
+
+/** Models refuse a history in which a tool call has no result, which is what stopping a turn
+ * halfway leaves behind. */
+function closeCalls(transcript: ChatMessage[]): ChatMessage[] {
+  const answered = new Set(transcript.flatMap((m) => (m.role === 'tool' ? [m.tool_call_id] : [])));
+  const open = transcript.flatMap((m) => ('tool_calls' in m ? (m.tool_calls ?? []) : [])).filter((c) => !answered.has(c.id));
+  return [...transcript, ...open.map((c) => ({ role: 'tool' as const, tool_call_id: c.id, content: 'The user stopped before this step finished.' }))];
 }

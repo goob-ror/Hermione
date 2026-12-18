@@ -126,11 +126,11 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
   const endpoints = new EndpointStore(db);
   const chats = new ChatStore(db);
   chats.failInterrupted();
-  const engine = new ChatEngine({ store: chats, endpoints, events, ...(deps.modelFetch ? { fetch: deps.modelFetch } : {}) });
+  const engine = new ChatEngine({ store: chats, endpoints, events, dataDir: config.dataDir, ...(deps.modelFetch ? { fetch: deps.modelFetch } : {}) });
 
   await app.register(async (scoped) => {
     await endpointRoutes(scoped, { store: endpoints, events, ...(deps.detect ? { detect: deps.detect } : {}) });
-    await chatRoutes(scoped, { store: chats, engine, events });
+    await chatRoutes(scoped, { store: chats, engine, events, dataDir: config.dataDir });
   });
   app.addHook('onClose', () => engine.stopAll());
 

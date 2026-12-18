@@ -1,6 +1,10 @@
-import type { HermioneEvent, Message, SessionDetail } from '@hermione/protocol';
+import type { HermioneEvent, SessionDetail, Step } from '@hermione/protocol';
+import { mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { buildContext } from '../src/chat/context.ts';
+import { buildContext, room, sizeOf, TokenRatio } from '../src/chat/context.ts';
+import type { ChatMessage } from '../src/chat/model.ts';
 import { ChatStore } from '../src/chat/store.ts';
 import { ThinkSplitter } from '../src/chat/think-split.ts';
 import { openDb } from '../src/db.ts';
@@ -164,9 +168,143 @@ describe('chat', () => {
     expect(res.json().message).toMatch(/Add a model endpoint/);
   });
 
+  // ---- Tools -----------------------------------------------------------------------------
+  const wants = (...calls: Array<[string, object]>) =>
+    sse({
+      choices: [{ delta: { tool_calls: calls.map(([name, args], index) => ({ index, id: `c${index}-${name}`, extra_content: { sig: 'keep' }, function: { name, arguments: JSON.stringify(args) } })) }, finish_reason: 'tool_calls' }],
+    });
+
+  /** Starts a turn and answers each approval with the next decision. */
+  async function sayAndDecide(t: Awaited<ReturnType<typeof setup>>, text: string, decisions: string[]) {
+    const running = t.say(text);
+    const asked: Step[] = [];
+    for (const decision of decisions) {
+      const waiting = () => t.seen().flatMap((e) => (e.type === 'step.changed' && e.data.step.status === 'waiting' ? [e.data.step] : []));
+      await t.until(() => waiting().length > asked.length);
+      const step = waiting()[asked.length]!;
+      asked.push(step);
+      expect((await t.call('POST', `/v1/sessions/${t.id}/approvals/${step.id}`, { decision })).statusCode).toBe(204);
+    }
+    return { reply: await running, asked };
+  }
+
+  it('runs tools, waits for a yes before writing, and can undo it', async () => {
+    const replies = [() => wants(['fs_list', {}], ['fs_write', { path: 'hello.txt', content: 'hi' }]), () => sse(delta('Saved it.'))];
+    const t = await setup(() => replies.shift()!());
+    const folder = (await t.detail()).session.folder;
+    await rm(join(folder, 'hello.txt'), { force: true });
+    const { reply, asked } = await sayAndDecide(t, 'Make a file', ['allow']);
+    expect(asked[0]).toMatchObject({ title: 'Create hello.txt', group: 'edit' });
+    expect(asked[0]!.preview).toContain('+hi');
+    expect(reply).toMatchObject({ text: 'Saved it.', status: 'done', steps: [{ tool: 'fs_list', status: 'done' }, { tool: 'fs_write', status: 'done' }], changes: [{ path: 'hello.txt', created: true, added: 1 }] });
+    expect(await readFile(join(folder, 'hello.txt'), 'utf8')).toBe('hi');
+
+    // The model gets its calls back exactly, with a result for each.
+    const sent = t.calls[1]!.body.messages.slice(-3);
+    expect(sent[0].tool_calls[0]).toMatchObject({ id: 'c0-fs_list', extra_content: { sig: 'keep' } });
+    expect(sent.slice(1).map((m: { tool_call_id: string }) => m.tool_call_id)).toEqual(['c0-fs_list', 'c1-fs_write']);
+
+    const turn = `/v1/sessions/${t.id}/turns/${reply.turnId}`;
+    expect((await t.call('GET', `${turn}/diff`)).json()[0].diff).toContain('+hi');
+    expect((await t.call('POST', `${turn}/undo`)).json()).toEqual({ restored: ['hello.txt'], skipped: [] });
+    expect((await t.detail()).messages.at(-1)!.changes[0]!.undone).toBe(true);
+  });
+
+  it('does nothing after a no, and asks only once after "always"', async () => {
+    let n = 0;
+    const script = [
+      () => wants(['fs_write', { path: 'no.txt', content: 'x' }]),
+      () => wants(['fs_write', { path: 'one.txt', content: 'x' }]),
+      () => wants(['fs_write', { path: 'two.txt', content: 'x' }]),
+      () => sse(delta('ok')),
+    ];
+    const t = await setup(() => script[n++]!());
+    const folder = (await t.detail()).session.folder;
+    for (const f of ['no.txt', 'one.txt', 'two.txt']) await rm(join(folder, f), { force: true });
+    const { reply } = await sayAndDecide(t, 'go', ['deny', 'always']);
+    expect(reply.steps.map((s) => s.status)).toEqual(['denied', 'done', 'done']);
+    await expect(readFile(join(folder, 'no.txt'))).rejects.toThrow();
+    expect(await readFile(join(folder, 'two.txt'), 'utf8')).toBe('x');
+    expect(t.calls[1]!.body.messages.at(-1).content).toMatch(/said no/);
+    expect((await t.call('POST', `/v1/sessions/${t.id}/approvals/${reply.steps[0]!.id}`, { decision: 'allow' })).statusCode).toBe(409);
+  });
+
+  it('can be stopped while it waits for a yes, and continues cleanly after', async () => {
+    const script = [() => wants(['shell_run', { command: 'echo hi' }]), () => sse(delta('fine'))];
+    const t = await setup(() => script.shift()!());
+    await t.call('POST', `/v1/sessions/${t.id}/turns`, { text: 'run it' });
+    await t.until(() => t.seen().some((e) => e.type === 'step.changed' && e.data.step.status === 'waiting'));
+    await t.call('POST', `/v1/sessions/${t.id}/cancel`);
+    expect((await t.detail()).messages.at(-1)).toMatchObject({ status: 'cancelled', steps: [{ status: 'failed' }] });
+    await t.say('and now?');
+    const roles = t.calls[1]!.body.messages.map((m: { role: string }) => m.role);
+    expect(roles).toEqual(['system', 'user', 'assistant', 'tool', 'user']);
+  });
+
+  it('loads a tool pack when asked, and tells the model about failed steps', async () => {
+    const script = [() => wants(['load_tools', { pack: 'documents' }], ['fs_read', { path: 'missing.md' }]), () => sse(delta('done'))];
+    const t = await setup(() => script.shift()!());
+    const reply = await t.say('make a pdf');
+    expect(reply.steps[1]).toMatchObject({ status: 'failed', output: 'There is no file missing.md.' });
+    const names = (i: number) => t.calls[i]!.body.tools.map((x: { function: { name: string } }) => x.function.name);
+    expect(names(0)).not.toContain('doc_create');
+    expect(names(1)).toContain('doc_create');
+  });
+
+  it('stops a model that repeats the same call', async () => {
+    let n = 0;
+    const t = await setup(() => (n++ < 4 ? wants(['fs_list', {}]) : sse(delta('ok'))));
+    expect((await t.say('go')).steps.at(-1)).toMatchObject({ status: 'failed', output: expect.stringMatching(/twice already/) });
+  });
+
+  it('uses the fallback model when the first is out of quota', async () => {
+    const t = await setup((c) => (c.body.model === 'm1' ? new Response('{"error":{"message":"quota"}}', { status: 429 }) : sse(delta('hello'))));
+    const [endpoint] = (await t.call('GET', '/v1/endpoints')).json();
+    await t.call('PATCH', `/v1/endpoints/${endpoint.id}`, { defaults: { fallbackModel: 'gpt-5' } });
+    expect(await t.say('hi')).toMatchObject({ status: 'done', text: 'hello', error: 'm1 has reached its usage limit. I used gpt-5 instead.' });
+  });
+
+  it('retries once with less when the chat is too long', async () => {
+    let n = 0;
+    const t = await setup(() => (n++ ? sse(delta('ok')) : new Response('{"error":{"message":"maximum context length is 8192 tokens"}}', { status: 400 })));
+    expect((await t.say('hi')).status).toBe('done');
+    expect(t.calls).toHaveLength(2);
+  });
+
+  it('takes attachments and serves them back safely', async () => {
+    const t = await setup(() => sse(delta('seen')));
+    const upload = (name: string, body: string) =>
+      t.app.inject({ method: 'POST', url: `/v1/sessions/${t.id}/files?name=${encodeURIComponent(name)}`, headers: { ...auth, 'content-type': 'application/octet-stream' }, payload: Buffer.from(body) });
+    const first = (await upload('../../evil.html', '<script>1</script>')).json();
+    expect(first).toMatchObject({ path: 'attachments/evil.html', kind: 'text' });
+    expect((await upload('evil.html', 'x')).json().path).toBe('attachments/evil (2).html');
+    await t.say('look', { files: [first.path] });
+    expect(t.calls[0]!.body.messages.at(-1).content).toBe('look\n\n[Attached: attachments/evil.html]');
+    expect((await t.detail()).messages[0]!.files).toHaveLength(1);
+
+    const file = (path: string) => t.call('GET', `/v1/sessions/${t.id}/file?path=${encodeURIComponent(path)}`);
+    const html = await file(first.path);
+    expect(html.headers).toMatchObject({ 'content-type': 'application/octet-stream', 'x-content-type-options': 'nosniff' });
+    expect(html.headers['content-disposition']).toMatch(/^attachment/);
+    expect((await file('../../token')).statusCode).toBe(403);
+    expect((await t.call('GET', `/v1/sessions/${t.id}/file-text?path=attachments/evil.html`)).json().text).toContain('<script>');
+    expect((await t.call('POST', `/v1/sessions/${t.id}/turns`, { text: 'x', files: ['attachments/gone'] })).statusCode).toBe(400);
+  });
+
+  it('works in the folder the user picks', async () => {
+    const t = await setup(() => sse(delta('ok')));
+    const url = `/v1/sessions/${t.id}`;
+    const dir = await realpath(await mkdtemp(join(tmpdir(), 'hermione-folder-')));
+    expect((await t.call('PATCH', url, { folder: dir })).json().folder).toBe(dir);
+    await t.say('hi');
+    expect(t.calls[0]!.body.messages[0].content).toContain(dir);
+    expect((await t.call('PATCH', url, { folder: join(dir, 'nope') })).json().message).toMatch(/does not exist/);
+    expect((await t.call('PATCH', url, { folder: '' })).json().folder).not.toBe(dir);
+  });
+
   it('marks replies cut short by a crash', () => {
     const store = new ChatStore(openDb(':memory:'));
-    const { id } = store.create();
+    const { id } = store.create('');
     store.addMessage(id, 't', 'assistant', 'half', 'streaming');
     store.failInterrupted();
     expect(store.messages(id)[0]).toMatchObject({ text: 'half', status: 'failed' });
@@ -195,15 +333,31 @@ describe('ThinkSplitter', () => {
 });
 
 describe('buildContext', () => {
-  const msg = (role: Message['role'], text: string) => ({ role, text }) as Message;
+  const user = (content: string): ChatMessage => ({ role: 'user', content });
+  const bot = (content: string): ChatMessage => ({ role: 'assistant', content });
+  const tool = (id: string, content: string): ChatMessage => ({ role: 'tool', tool_call_id: id, content });
 
-  it('drops the oldest messages first and starts with a question', () => {
-    const history = [msg('user', 'x'.repeat(20_000)), msg('assistant', 'old answer'), msg('user', 'new question')];
-    expect(buildContext(history, 5000).slice(1)).toEqual([{ role: 'user', content: 'new question' }]);
-    expect(buildContext(history)).toHaveLength(4);
+  it('drops the oldest whole exchanges first', () => {
+    const earlier = [[user('old '.repeat(500)), bot('a')], [user('recent'), bot('b')]];
+    expect(buildContext('s', earlier, [user('now')], 10_000)).toHaveLength(6);
+    expect(buildContext('s', earlier, [user('now')], 500).map((m) => m.content)).toEqual(['s', 'recent', 'b', 'now']);
   });
 
-  it('always keeps the newest question, even when it is too long', () => {
-    expect(buildContext([msg('user', 'y'.repeat(99_999))], 2000)).toHaveLength(2);
+  it('then shortens older tool results, then the longest message, and always fits', () => {
+    const now = [user('q'), tool('1', 'x'.repeat(5000)), tool('2', 'y'.repeat(5000)), tool('3', 'z'.repeat(5000))];
+    const out = buildContext('s', [], now, 11_000);
+    expect(out[2]!.content).toMatch(/left out/);
+    expect(out[4]!.content).toHaveLength(5000);
+    expect(sizeOf(buildContext('s', [], now, 5000))).toBeLessThan(5000);
+    expect(sizeOf(buildContext('s', [], [user('w'.repeat(99_999))], 4000))).toBeLessThan(4000);
+  });
+
+  it('keeps 10% of the window free and learns how a model counts', () => {
+    expect(room(100_000, 1, 0)).toBe(90_000 - 8_192);
+    expect(room(8_000, 1, 100)).toBe(7_200 - 960 - 100);
+    const ratio = new TokenRatio();
+    expect(ratio.get('m')).toBe(2.4);
+    ratio.learn('m', 10_000, 5_000);
+    expect(ratio.get('m')).toBeCloseTo(1.9);
   });
 });

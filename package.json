@@ -20,6 +20,9 @@
     "dev:core": "npm run dev -w @hermione/core",
     "dev:web": "npm run dev -w @hermione/web"
   },
+  "overrides": {
+    "image-size": "^2.0.3"
+  },
   "devDependencies": {
     "@types/node": "^24.0.0",
     "typescript": "^7.1.2",

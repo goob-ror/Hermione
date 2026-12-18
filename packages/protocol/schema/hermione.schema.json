@@ -23,6 +23,32 @@
         }
       }
     },
+    "ApprovalDecision": {
+      "$id": "ApprovalDecision",
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "decision"
+      ],
+      "properties": {
+        "decision": {
+          "anyOf": [
+            {
+              "const": "allow",
+              "type": "string"
+            },
+            {
+              "const": "always",
+              "type": "string"
+            },
+            {
+              "const": "deny",
+              "type": "string"
+            }
+          ]
+        }
+      }
+    },
     "ClientMessage": {
       "$id": "ClientMessage",
       "anyOf": [
@@ -171,6 +197,9 @@
                   "type": "string"
                 }
               ]
+            },
+            "fallbackModel": {
+              "type": "string"
             }
           }
         },
@@ -313,6 +342,9 @@
                   "type": "string"
                 }
               ]
+            },
+            "fallbackModel": {
+              "type": "string"
             }
           }
         },
@@ -369,6 +401,9 @@
               "type": "string"
             }
           ]
+        },
+        "fallbackModel": {
+          "type": "string"
         }
       }
     },
@@ -484,11 +519,123 @@
                   "type": "string"
                 }
               ]
+            },
+            "fallbackModel": {
+              "type": "string"
             }
           }
         },
         "isDefault": {
           "type": "boolean"
+        }
+      }
+    },
+    "FileChange": {
+      "$id": "FileChange",
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "path",
+        "created",
+        "added",
+        "removed",
+        "undone"
+      ],
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "created": {
+          "type": "boolean"
+        },
+        "added": {
+          "type": "integer"
+        },
+        "removed": {
+          "type": "integer"
+        },
+        "undone": {
+          "type": "boolean"
+        }
+      }
+    },
+    "FileDiff": {
+      "$id": "FileDiff",
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "path",
+        "diff"
+      ],
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "diff": {
+          "type": "string"
+        }
+      }
+    },
+    "FileRef": {
+      "$id": "FileRef",
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "path",
+        "name",
+        "kind",
+        "size"
+      ],
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "kind": {
+          "anyOf": [
+            {
+              "const": "pdf",
+              "type": "string"
+            },
+            {
+              "const": "image",
+              "type": "string"
+            },
+            {
+              "const": "document",
+              "type": "string"
+            },
+            {
+              "const": "text",
+              "type": "string"
+            },
+            {
+              "const": "other",
+              "type": "string"
+            }
+          ]
+        },
+        "size": {
+          "type": "integer"
+        }
+      }
+    },
+    "FileText": {
+      "$id": "FileText",
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "name",
+        "text"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
         }
       }
     },
@@ -833,80 +980,145 @@
               "type": "string"
             },
             "type": {
-              "const": "tool.started",
+              "const": "step.changed",
               "type": "string"
             },
             "data": {
               "type": "object",
               "required": [
                 "turnId",
-                "callId",
-                "tool",
-                "input"
+                "step"
               ],
               "properties": {
                 "turnId": {
                   "type": "string"
                 },
-                "callId": {
-                  "type": "string"
-                },
-                "tool": {
-                  "type": "string"
-                },
-                "input": {}
-              }
-            }
-          }
-        },
-        {
-          "additionalProperties": false,
-          "type": "object",
-          "required": [
-            "seq",
-            "at",
-            "type",
-            "data"
-          ],
-          "properties": {
-            "seq": {
-              "minimum": 1,
-              "type": "integer"
-            },
-            "at": {
-              "description": "ISO time",
-              "type": "string"
-            },
-            "traceId": {
-              "type": "string"
-            },
-            "sessionId": {
-              "type": "string"
-            },
-            "type": {
-              "const": "tool.finished",
-              "type": "string"
-            },
-            "data": {
-              "type": "object",
-              "required": [
-                "turnId",
-                "callId",
-                "ok",
-                "summary"
-              ],
-              "properties": {
-                "turnId": {
-                  "type": "string"
-                },
-                "callId": {
-                  "type": "string"
-                },
-                "ok": {
-                  "type": "boolean"
-                },
-                "summary": {
-                  "type": "string"
+                "step": {
+                  "$id": "Step",
+                  "additionalProperties": false,
+                  "type": "object",
+                  "required": [
+                    "id",
+                    "tool",
+                    "group",
+                    "title",
+                    "status"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "tool": {
+                      "type": "string"
+                    },
+                    "group": {
+                      "anyOf": [
+                        {
+                          "const": "read",
+                          "type": "string"
+                        },
+                        {
+                          "const": "edit",
+                          "type": "string"
+                        },
+                        {
+                          "const": "run",
+                          "type": "string"
+                        },
+                        {
+                          "const": "other",
+                          "type": "string"
+                        }
+                      ]
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "anyOf": [
+                        {
+                          "const": "waiting",
+                          "type": "string"
+                        },
+                        {
+                          "const": "running",
+                          "type": "string"
+                        },
+                        {
+                          "const": "done",
+                          "type": "string"
+                        },
+                        {
+                          "const": "failed",
+                          "type": "string"
+                        },
+                        {
+                          "const": "denied",
+                          "type": "string"
+                        }
+                      ]
+                    },
+                    "reason": {
+                      "type": "string"
+                    },
+                    "preview": {
+                      "type": "string"
+                    },
+                    "output": {
+                      "type": "string"
+                    },
+                    "ms": {
+                      "type": "integer"
+                    },
+                    "files": {
+                      "type": "array",
+                      "items": {
+                        "additionalProperties": false,
+                        "type": "object",
+                        "required": [
+                          "path",
+                          "name",
+                          "kind",
+                          "size"
+                        ],
+                        "properties": {
+                          "path": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "kind": {
+                            "anyOf": [
+                              {
+                                "const": "pdf",
+                                "type": "string"
+                              },
+                              {
+                                "const": "image",
+                                "type": "string"
+                              },
+                              {
+                                "const": "document",
+                                "type": "string"
+                              },
+                              {
+                                "const": "text",
+                                "type": "string"
+                              },
+                              {
+                                "const": "other",
+                                "type": "string"
+                              }
+                            ]
+                          },
+                          "size": {
+                            "type": "integer"
+                          }
+                        }
+                      }
+                    }
+                  }
                 }
               }
             }
@@ -1034,6 +1246,9 @@
         "role",
         "text",
         "thinking",
+        "steps",
+        "changes",
+        "files",
         "status",
         "createdAt"
       ],
@@ -1061,6 +1276,216 @@
         },
         "thinking": {
           "type": "string"
+        },
+        "steps": {
+          "type": "array",
+          "items": {
+            "$id": "Step",
+            "additionalProperties": false,
+            "type": "object",
+            "required": [
+              "id",
+              "tool",
+              "group",
+              "title",
+              "status"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "tool": {
+                "type": "string"
+              },
+              "group": {
+                "anyOf": [
+                  {
+                    "const": "read",
+                    "type": "string"
+                  },
+                  {
+                    "const": "edit",
+                    "type": "string"
+                  },
+                  {
+                    "const": "run",
+                    "type": "string"
+                  },
+                  {
+                    "const": "other",
+                    "type": "string"
+                  }
+                ]
+              },
+              "title": {
+                "type": "string"
+              },
+              "status": {
+                "anyOf": [
+                  {
+                    "const": "waiting",
+                    "type": "string"
+                  },
+                  {
+                    "const": "running",
+                    "type": "string"
+                  },
+                  {
+                    "const": "done",
+                    "type": "string"
+                  },
+                  {
+                    "const": "failed",
+                    "type": "string"
+                  },
+                  {
+                    "const": "denied",
+                    "type": "string"
+                  }
+                ]
+              },
+              "reason": {
+                "type": "string"
+              },
+              "preview": {
+                "type": "string"
+              },
+              "output": {
+                "type": "string"
+              },
+              "ms": {
+                "type": "integer"
+              },
+              "files": {
+                "type": "array",
+                "items": {
+                  "additionalProperties": false,
+                  "type": "object",
+                  "required": [
+                    "path",
+                    "name",
+                    "kind",
+                    "size"
+                  ],
+                  "properties": {
+                    "path": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "kind": {
+                      "anyOf": [
+                        {
+                          "const": "pdf",
+                          "type": "string"
+                        },
+                        {
+                          "const": "image",
+                          "type": "string"
+                        },
+                        {
+                          "const": "document",
+                          "type": "string"
+                        },
+                        {
+                          "const": "text",
+                          "type": "string"
+                        },
+                        {
+                          "const": "other",
+                          "type": "string"
+                        }
+                      ]
+                    },
+                    "size": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "changes": {
+          "type": "array",
+          "items": {
+            "$id": "FileChange",
+            "additionalProperties": false,
+            "type": "object",
+            "required": [
+              "path",
+              "created",
+              "added",
+              "removed",
+              "undone"
+            ],
+            "properties": {
+              "path": {
+                "type": "string"
+              },
+              "created": {
+                "type": "boolean"
+              },
+              "added": {
+                "type": "integer"
+              },
+              "removed": {
+                "type": "integer"
+              },
+              "undone": {
+                "type": "boolean"
+              }
+            }
+          }
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "additionalProperties": false,
+            "type": "object",
+            "required": [
+              "path",
+              "name",
+              "kind",
+              "size"
+            ],
+            "properties": {
+              "path": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "kind": {
+                "anyOf": [
+                  {
+                    "const": "pdf",
+                    "type": "string"
+                  },
+                  {
+                    "const": "image",
+                    "type": "string"
+                  },
+                  {
+                    "const": "document",
+                    "type": "string"
+                  },
+                  {
+                    "const": "text",
+                    "type": "string"
+                  },
+                  {
+                    "const": "other",
+                    "type": "string"
+                  }
+                ]
+              },
+              "size": {
+                "type": "integer"
+              }
+            }
+          }
         },
         "status": {
           "anyOf": [
@@ -1238,6 +1663,7 @@
       "required": [
         "id",
         "title",
+        "folder",
         "createdAt",
         "updatedAt",
         "running"
@@ -1247,6 +1673,9 @@
           "type": "string"
         },
         "title": {
+          "type": "string"
+        },
+        "folder": {
           "type": "string"
         },
         "createdAt": {
@@ -1277,6 +1706,7 @@
           "required": [
             "id",
             "title",
+            "folder",
             "createdAt",
             "updatedAt",
             "running"
@@ -1286,6 +1716,9 @@
               "type": "string"
             },
             "title": {
+              "type": "string"
+            },
+            "folder": {
               "type": "string"
             },
             "createdAt": {
@@ -1311,6 +1744,9 @@
               "role",
               "text",
               "thinking",
+              "steps",
+              "changes",
+              "files",
               "status",
               "createdAt"
             ],
@@ -1338,6 +1774,216 @@
               },
               "thinking": {
                 "type": "string"
+              },
+              "steps": {
+                "type": "array",
+                "items": {
+                  "$id": "Step",
+                  "additionalProperties": false,
+                  "type": "object",
+                  "required": [
+                    "id",
+                    "tool",
+                    "group",
+                    "title",
+                    "status"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "tool": {
+                      "type": "string"
+                    },
+                    "group": {
+                      "anyOf": [
+                        {
+                          "const": "read",
+                          "type": "string"
+                        },
+                        {
+                          "const": "edit",
+                          "type": "string"
+                        },
+                        {
+                          "const": "run",
+                          "type": "string"
+                        },
+                        {
+                          "const": "other",
+                          "type": "string"
+                        }
+                      ]
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "anyOf": [
+                        {
+                          "const": "waiting",
+                          "type": "string"
+                        },
+                        {
+                          "const": "running",
+                          "type": "string"
+                        },
+                        {
+                          "const": "done",
+                          "type": "string"
+                        },
+                        {
+                          "const": "failed",
+                          "type": "string"
+                        },
+                        {
+                          "const": "denied",
+                          "type": "string"
+                        }
+                      ]
+                    },
+                    "reason": {
+                      "type": "string"
+                    },
+                    "preview": {
+                      "type": "string"
+                    },
+                    "output": {
+                      "type": "string"
+                    },
+                    "ms": {
+                      "type": "integer"
+                    },
+                    "files": {
+                      "type": "array",
+                      "items": {
+                        "additionalProperties": false,
+                        "type": "object",
+                        "required": [
+                          "path",
+                          "name",
+                          "kind",
+                          "size"
+                        ],
+                        "properties": {
+                          "path": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "kind": {
+                            "anyOf": [
+                              {
+                                "const": "pdf",
+                                "type": "string"
+                              },
+                              {
+                                "const": "image",
+                                "type": "string"
+                              },
+                              {
+                                "const": "document",
+                                "type": "string"
+                              },
+                              {
+                                "const": "text",
+                                "type": "string"
+                              },
+                              {
+                                "const": "other",
+                                "type": "string"
+                              }
+                            ]
+                          },
+                          "size": {
+                            "type": "integer"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "changes": {
+                "type": "array",
+                "items": {
+                  "$id": "FileChange",
+                  "additionalProperties": false,
+                  "type": "object",
+                  "required": [
+                    "path",
+                    "created",
+                    "added",
+                    "removed",
+                    "undone"
+                  ],
+                  "properties": {
+                    "path": {
+                      "type": "string"
+                    },
+                    "created": {
+                      "type": "boolean"
+                    },
+                    "added": {
+                      "type": "integer"
+                    },
+                    "removed": {
+                      "type": "integer"
+                    },
+                    "undone": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              },
+              "files": {
+                "type": "array",
+                "items": {
+                  "additionalProperties": false,
+                  "type": "object",
+                  "required": [
+                    "path",
+                    "name",
+                    "kind",
+                    "size"
+                  ],
+                  "properties": {
+                    "path": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "kind": {
+                      "anyOf": [
+                        {
+                          "const": "pdf",
+                          "type": "string"
+                        },
+                        {
+                          "const": "image",
+                          "type": "string"
+                        },
+                        {
+                          "const": "document",
+                          "type": "string"
+                        },
+                        {
+                          "const": "text",
+                          "type": "string"
+                        },
+                        {
+                          "const": "other",
+                          "type": "string"
+                        }
+                      ]
+                    },
+                    "size": {
+                      "type": "integer"
+                    }
+                  }
+                }
               },
               "status": {
                 "anyOf": [
@@ -1400,14 +2046,142 @@
       "$id": "SessionUpdate",
       "additionalProperties": false,
       "type": "object",
-      "required": [
-        "title"
-      ],
       "properties": {
         "title": {
           "minLength": 1,
           "maxLength": 120,
           "type": "string"
+        },
+        "folder": {
+          "maxLength": 1000,
+          "type": "string"
+        }
+      }
+    },
+    "Step": {
+      "$id": "Step",
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "id",
+        "tool",
+        "group",
+        "title",
+        "status"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "tool": {
+          "type": "string"
+        },
+        "group": {
+          "anyOf": [
+            {
+              "const": "read",
+              "type": "string"
+            },
+            {
+              "const": "edit",
+              "type": "string"
+            },
+            {
+              "const": "run",
+              "type": "string"
+            },
+            {
+              "const": "other",
+              "type": "string"
+            }
+          ]
+        },
+        "title": {
+          "type": "string"
+        },
+        "status": {
+          "anyOf": [
+            {
+              "const": "waiting",
+              "type": "string"
+            },
+            {
+              "const": "running",
+              "type": "string"
+            },
+            {
+              "const": "done",
+              "type": "string"
+            },
+            {
+              "const": "failed",
+              "type": "string"
+            },
+            {
+              "const": "denied",
+              "type": "string"
+            }
+          ]
+        },
+        "reason": {
+          "type": "string"
+        },
+        "preview": {
+          "type": "string"
+        },
+        "output": {
+          "type": "string"
+        },
+        "ms": {
+          "type": "integer"
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "additionalProperties": false,
+            "type": "object",
+            "required": [
+              "path",
+              "name",
+              "kind",
+              "size"
+            ],
+            "properties": {
+              "path": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "kind": {
+                "anyOf": [
+                  {
+                    "const": "pdf",
+                    "type": "string"
+                  },
+                  {
+                    "const": "image",
+                    "type": "string"
+                  },
+                  {
+                    "const": "document",
+                    "type": "string"
+                  },
+                  {
+                    "const": "text",
+                    "type": "string"
+                  },
+                  {
+                    "const": "other",
+                    "type": "string"
+                  }
+                ]
+              },
+              "size": {
+                "type": "integer"
+              }
+            }
+          }
         }
       }
     },
@@ -1494,6 +2268,37 @@
               "type": "string"
             }
           ]
+        },
+        "files": {
+          "maxItems": 20,
+          "type": "array",
+          "items": {
+            "maxLength": 300,
+            "type": "string"
+          }
+        }
+      }
+    },
+    "UndoResult": {
+      "$id": "UndoResult",
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "restored",
+        "skipped"
+      ],
+      "properties": {
+        "restored": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "skipped": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       }
     }

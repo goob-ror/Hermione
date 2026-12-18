@@ -1,32 +1,67 @@
-import type { Message } from '@hermione/protocol';
 import type { ChatMessage } from './model.ts';
-
-export const SYSTEM_PROMPT = `You are Hermione, the user's personal AI assistant, running in an app on their own computer.
-Be warm, direct and accurate. Answer in the language the user writes in, and lead with the answer.
-If you are not sure, say so.
-You can write, explain, plan, translate, do maths and write code, at whatever length the user asks for.
-What you do not have yet is tools: you cannot open files, run commands, browse the web or remember other conversations. Only when a request needs one of these, say so plainly and help in the way you can. Never claim to have done something you did not do.`;
 
 /** Used when the endpoint does not report a context window. */
 const DEFAULT_WINDOW = 128_000;
 const REPLY_RESERVE = 8_192;
-/** Deliberately low, so the estimate errs towards sending too little. Real token counts replace
- * this together with the context manager. */
-const CHARS_PER_TOKEN = 2.5;
+/** Before a model has told us how it counts. Low on purpose: number-heavy text came out at 2.4. */
+const FIRST_GUESS = 2.4;
+/** Tool results from earlier turns are kept short; the model can call the tool again. */
+const OLD_RESULT = 1_500;
+const CUT_RESULT = 400;
 
-/** The conversation as the model sees it: the newest messages that fit, starting with a
- * question. The newest question is always kept. */
-export function buildContext(history: Message[], contextWindow = DEFAULT_WINDOW): ChatMessage[] {
-  const tokens = contextWindow * 0.9 - Math.min(REPLY_RESERVE, contextWindow * 0.12);
-  let room = tokens * CHARS_PER_TOKEN - SYSTEM_PROMPT.length;
-  const kept: ChatMessage[] = [];
-  const usable = history.filter((m) => m.text);
-  for (let i = usable.length - 1; i >= 0; i--) {
-    const m = usable[i]!;
-    room -= m.text.length;
-    if (room < 0 && kept.length) break;
-    kept.unshift({ role: m.role, content: m.text });
+export function sizeOf(messages: ChatMessage[]): number {
+  return messages.reduce((n, m) => n + m.content.length + ('tool_calls' in m ? JSON.stringify(m.tool_calls ?? '').length : 0) + 16, 0);
+}
+
+/** Learns how many characters make one token from what each model reports after a request. */
+export class TokenRatio {
+  private readonly known = new Map<string, number>();
+
+  get(model: string): number {
+    return this.known.get(model) ?? FIRST_GUESS;
   }
-  while (kept.length > 1 && kept[0]!.role !== 'user') kept.shift();
-  return [{ role: 'system', content: SYSTEM_PROMPT }, ...kept];
+
+  learn(model: string, chars: number, tokens: number): void {
+    if (tokens > 0 && chars > 4000) this.known.set(model, Math.min(4, Math.max(1, (chars / tokens) * 0.95)));
+  }
+}
+
+/** Characters that fit: 90% of the window, minus the tool definitions and room for the reply. */
+export function room(window = DEFAULT_WINDOW, charsPerToken = FIRST_GUESS, toolChars = 0): number {
+  return (window * 0.9 - Math.min(REPLY_RESERVE, window * 0.12)) * charsPerToken - toolChars;
+}
+
+function shorten(text: string, keep: number): string {
+  if (text.length <= keep + 60) return text;
+  const head = Math.ceil(keep * 0.6);
+  return `${text.slice(0, head)}\n[… ${text.length - keep} characters left out …]\n${text.slice(text.length - (keep - head))}`;
+}
+
+/** The request for the model: system prompt, earlier exchanges, then the current one. When it
+ * does not fit, things go in this order: oldest whole exchanges, older tool results of this
+ * turn, then the middle of whatever is longest. */
+export function buildContext(system: string, earlier: ChatMessage[][], current: ChatMessage[], space: number): ChatMessage[] {
+  const past = earlier.map((exchange) => exchange.map((m) => (m.role === 'tool' ? { ...m, content: shorten(m.content, OLD_RESULT) } : m)));
+  let now = current;
+  let left = space - system.length - sizeOf(now);
+  let from = past.length;
+  while (from > 0 && sizeOf(past[from - 1]!) <= left) left -= sizeOf(past[--from]!);
+
+  const cut = (i: number, keep: number) => {
+    const content = shorten(now[i]!.content, keep);
+    left += now[i]!.content.length - content.length;
+    now = now.with(i, { ...now[i]!, content });
+  };
+  const results = now.flatMap((m, i) => (m.role === 'tool' ? [i] : []));
+  for (const i of results.slice(0, -2)) {
+    if (left >= 0) break;
+    cut(i, CUT_RESULT);
+  }
+  for (let tries = 0; left < 0 && tries < 20; tries++) {
+    const i = now.reduce((best, m, at) => (m.content.length > now[best]!.content.length ? at : best), 0);
+    const length = now[i]!.content.length;
+    if (length < 2000) break;
+    cut(i, Math.max(1000, length + left - 100, Math.floor(length / 3)));
+  }
+  return [{ role: 'system', content: system }, ...past.slice(from).flat(), ...now];
 }

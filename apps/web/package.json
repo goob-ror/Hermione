@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "@hermione/protocol": "*",
+    "lucide-react": "^1.94.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-markdown": "^10.1.0",

@@ -1,4 +1,5 @@
 import { Type, type Static, type TSchema } from '@sinclair/typebox';
+import { Step } from './chat.ts';
 
 /** Every event the core emits. `seq` increases by one per event, across all sessions, so a
  * client that reconnects can ask for everything after the last `seq` it saw. */
@@ -28,14 +29,8 @@ export const SessionChanged = event(
 export const TurnStarted = event('turn.started', Type.Object({ turnId: Type.String() }));
 export const TokenDelta = event('token.delta', Type.Object({ turnId: Type.String(), delta: Type.String() }));
 export const ThinkingDelta = event('thinking.delta', Type.Object({ turnId: Type.String(), delta: Type.String() }));
-export const ToolStarted = event(
-  'tool.started',
-  Type.Object({ turnId: Type.String(), callId: Type.String(), tool: Type.String(), input: Type.Unknown() }),
-);
-export const ToolFinished = event(
-  'tool.finished',
-  Type.Object({ turnId: Type.String(), callId: Type.String(), ok: Type.Boolean(), summary: Type.String() }),
-);
+/** A tool call began, is waiting for a yes, or finished. Carries the whole step each time. */
+export const StepChanged = event('step.changed', Type.Object({ turnId: Type.String(), step: Step }));
 export const TurnFinished = event(
   'turn.finished',
   Type.Object({
@@ -46,7 +41,7 @@ export const TurnFinished = event(
 export const ErrorEvent = event('error', Type.Object({ message: Type.String(), code: Type.Optional(Type.String()) }));
 
 export const HermioneEvent = Type.Union(
-  [CoreReady, EndpointChanged, SessionChanged, TurnStarted, TokenDelta, ThinkingDelta, ToolStarted, ToolFinished, TurnFinished, ErrorEvent],
+  [CoreReady, EndpointChanged, SessionChanged, TurnStarted, TokenDelta, ThinkingDelta, StepChanged, TurnFinished, ErrorEvent],
   { $id: 'HermioneEvent' },
 );
 export type HermioneEvent = Static<typeof HermioneEvent>;

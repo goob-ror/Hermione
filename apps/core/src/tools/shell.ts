@@ -1,5 +1,6 @@
 import { Type } from '@sinclair/typebox';
 import { spawn } from 'node:child_process';
+import { screen } from './policy.ts';
 import { tool } from './types.ts';
 
 const KEEP = 10_000;
@@ -18,7 +19,8 @@ export function cleanEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEn
 
 /** Starts a program and stops it, with everything it started, on abort or timeout. The Rust
  * supervisor takes this over together with the sandbox (phase 2). */
-export function runProcess(file: string, args: string[], opts: { cwd?: string; timeoutMs: number; signal: AbortSignal }): Promise<RunResult> {
+export function runProcess(file: string, args: string[], opts: { cwd?: string; timeoutMs: number; signal: AbortSignal; keep?: number }): Promise<RunResult> {
+  const keep = opts.keep ?? KEEP;
   return new Promise((resolve, reject) => {
     opts.signal.throwIfAborted();
     const child = spawn(file, args, {
@@ -32,11 +34,11 @@ export function runProcess(file: string, args: string[], opts: { cwd?: string; t
     let tail = '';
     let cut = false;
     const take = (text: string) => {
-      const room = KEEP - head.length;
+      const room = keep - head.length;
       if (room > 0) head += text.slice(0, room);
       if (text.length > room) tail += text.slice(Math.max(room, 0));
-      if (tail.length > KEEP) {
-        tail = tail.slice(-KEEP);
+      if (tail.length > keep) {
+        tail = tail.slice(-keep);
         cut = true;
       }
     };
@@ -93,12 +95,14 @@ export const shellRun = tool({
     timeout: Type.Optional(Type.Integer({ minimum: 1, maximum: 600, description: 'Seconds, default 120' })),
   }),
   async prepare({ command, timeout = 120 }, ctx) {
+    const { risk, why } = screen(command);
     return {
       title: `Run ${command.trim().split('\n')[0]!.slice(0, 80)}`,
       approval: {
-        reason: `Runs on your computer with your permissions, starting in ${ctx.workspace.folder}. Commands cannot be undone from here.`,
+        reason: `${why ? `Careful: this ${why}. ` : ''}Runs on your computer with your permissions, starting in ${ctx.workspace.folder}. Commands cannot be undone from here.`,
         preview: command,
         key: `run:${ctx.workspace.folder}:${command}`,
+        risk,
       },
       async run() {
         const [file, args] = shellCommand(command);

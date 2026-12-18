@@ -1,10 +1,10 @@
 import type { FileRef, Message, Step } from '@hermione/protocol';
-import { ArrowRight, Check, ChevronDown, Download, Eye, FilePenLine, FileText, Image, Terminal, Undo2, Wrench, X } from 'lucide-react';
+import { ArrowRight, Check, ChevronDown, Download, Eye, FilePenLine, FileText, Globe, Image, Terminal, Undo2, Wrench, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { api } from './api.ts';
 import { Diff } from './Diff.tsx';
 
-const ICONS = { read: Eye, edit: FilePenLine, run: Terminal, other: Wrench };
+const ICONS = { read: Eye, edit: FilePenLine, run: Terminal, web: Globe, other: Wrench };
 
 function Seconds({ since }: { since: string }) {
   const [now, setNow] = useState(Date.now);
@@ -115,7 +115,7 @@ export function Approval({ step: s, sessionId, onError }: { step: Step; sessionI
           <Check size={13} /> Allow once
         </button>
         <button disabled={sent} onClick={() => decide('always')}>
-          {s.group === 'edit' ? 'Allow all edits in this chat' : s.group === 'run' ? 'Always allow this command' : 'Always allow this file'}
+          {s.group === 'edit' ? 'Allow all edits in this chat' : s.group === 'run' ? 'Always allow this command' : s.group === 'web' ? 'Allow this site in this chat' : 'Always allow this file'}
         </button>
         <button disabled={sent} onClick={() => decide('deny')}>
           <X size={13} /> Don't allow

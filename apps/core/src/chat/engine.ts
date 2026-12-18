@@ -1,13 +1,17 @@
 import type { ApprovalDecision, Endpoint, FileRef, Message, MessageStats, Step, TurnStart } from '@hermione/protocol';
 import { randomUUID } from 'node:crypto';
 import { stat } from 'node:fs/promises';
+import { guessCapabilities } from '../endpoints/capabilities.ts';
 import type { EndpointStore } from '../endpoints/store.ts';
 import type { EventBus } from '../events.ts';
+import type { SettingsStore } from '../settings.ts';
 import { definitions, findTool, prepareCall } from '../tools/registry.ts';
-import type { Pack, PreparedCall, ToolContext } from '../tools/types.ts';
+import type { Approval, Pack, PreparedCall, ToolContext, WebContext } from '../tools/types.ts';
 import { fileRef, ToolError, Workspace } from '../tools/workspace.ts';
+import { KnownLinks } from '../web/links.ts';
 import { buildContext, room, sizeOf, TokenRatio } from './context.ts';
-import { ModelError, streamModel, withoutNative, type ChatMessage, type ToolCall } from './model.ts';
+import { judge } from './judge.ts';
+import { ModelError, plain, streamModel, type ChatMessage, type ToolCall } from './model.ts';
 import { systemPrompt } from './prompt.ts';
 import { NEW_TITLE, withFiles, type ChatStore, type MessagePatch } from './store.ts';
 import { ThinkSplitter, type Split } from './think-split.ts';
@@ -45,8 +49,24 @@ interface LiveTurn {
 interface SessionMemory {
   packs: Set<Pack>;
   allowed: Set<string>;
+  /** Exact steps the safety check let through. Unlike `allowed`, these cover nothing else. */
+  judged: Set<string>;
   seen: Map<string, string>;
+  web: WebContext;
 }
+
+interface Question {
+  tool: string;
+  title: string;
+  approval: Approval;
+  endpoint: Endpoint;
+  model: string;
+  /** What the user wrote to start this turn. */
+  request: string;
+  folder: string;
+  memory: SessionMemory;
+}
+type Decider = (tool: string, title: string, approval: Approval) => Promise<{ decision?: string; doubt?: string }>;
 
 interface Round {
   text: string;
@@ -58,8 +78,12 @@ export interface ChatEngineDeps {
   store: ChatStore;
   endpoints: EndpointStore;
   events: EventBus;
+  settings: SettingsStore;
   dataDir: string;
+  /** Ports of Hermione's own service and page, which web tools must not open. */
+  ownPorts: ReadonlySet<number>;
   fetch?: typeof fetch;
+  webFetch?: typeof fetch;
 }
 
 export function refuse(statusCode: number, code: string, message: string): Error {
@@ -144,6 +168,8 @@ export class ChatEngine {
     this.live.set(sessionId, turn);
     events.emit('turn.started', { turnId }, { sessionId, traceId });
     events.emit('session.changed', { change: 'updated' }, { sessionId, traceId });
+    const { web } = this.remember(sessionId, earlier);
+    web.links.addFromUser(text);
     turn.done = this.run(turn, endpoint, model, input, earlier, { role: 'user', content: withFiles(text, files) }, workspace);
     return turnId;
   }
@@ -170,9 +196,20 @@ export class ChatEngine {
     this.memory.delete(sessionId);
   }
 
-  private remember(sessionId: string): SessionMemory {
+  private remember(sessionId: string, earlier: ChatMessage[][] = []): SessionMemory {
     let m = this.memory.get(sessionId);
-    if (!m) this.memory.set(sessionId, (m = { packs: new Set(), allowed: new Set(), seen: new Map() }));
+    if (!m) {
+      const links = new KnownLinks();
+      const { ownPorts, webFetch } = this.deps;
+      m = { packs: new Set(), allowed: new Set(), judged: new Set(), seen: new Map(), web: { links, pages: new Map(), ownPorts, ...(webFetch ? { fetch: webFetch } : {}) } };
+      this.memory.set(sessionId, m);
+      // After a restart, what the user and the web said earlier still counts.
+      const webCalls = new Set(earlier.flat().flatMap((e) => ('tool_calls' in e ? (e.tool_calls ?? []) : [])).filter((c) => findTool(c.function.name)?.pack === 'web').map((c) => c.id));
+      for (const e of earlier.flat()) {
+        if (e.role === 'user') links.addFromUser(e.content);
+        else if (e.role === 'tool' && webCalls.has(e.tool_call_id) && !e.content.startsWith('Error:')) links.addFound(e.content);
+      }
+    }
     return m;
   }
 
@@ -196,11 +233,17 @@ export class ChatEngine {
       seen: memory.seen,
       signal,
       loadPack: (pack) => memory.packs.add(pack),
+      canSee: () => canSee(),
+      web: memory.web,
     };
-    const system = systemPrompt(workspace.folder);
+    // Fixed for the turn, so the start of every request stays the same and can be cached.
+    const web = this.deps.settings.get().web;
+    const system = systemPrompt(workspace.folder, web);
     const pending: Split = { text: '', thinking: '' };
     let model = firstModel;
     let servedModel = model;
+    // Routers give models names of their own; the served name often says more.
+    const canSee = () => (endpoint.models.find((m) => m.id === model)?.supportsVision ?? false) || Boolean(guessCapabilities(endpoint.kind, servedModel).supportsVision);
     let answerMs: number | undefined;
     let outTokens = 0;
     let finish: string | undefined;
@@ -226,10 +269,10 @@ export class ChatEngine {
 
     /** One request to the model, shown as it arrives. */
     const ask = async (withTools: boolean): Promise<Round> => {
-      const tools = withTools ? definitions(memory.packs) : [];
+      const tools = withTools ? definitions(new Set([...memory.packs, ...(web ? (['web'] as const) : [])])) : [];
       const toolChars = JSON.stringify(tools).length;
       const window = endpoint.models.find((m) => m.id === model)?.contextWindow;
-      const messages = buildContext(system, earlier, [question, ...turn.transcript], room(window, this.ratio.get(model), toolChars) * shrink);
+      const messages = buildContext(system, earlier, [question, ...turn.transcript], room(window, this.ratio.get(model), toolChars) * shrink, canSee());
       const splitter = new ThinkSplitter();
       const round: Round = { text: '', calls: [] };
       const show = (part: Split) => {
@@ -289,6 +332,7 @@ export class ChatEngine {
       }
     };
 
+    const decider = (tool: string, title: string, approval: Approval) => this.decideAlone(turn, { tool, title, approval, endpoint, model, request: input.text, folder: workspace.folder, memory });
     const flushTimer = setInterval(flush, FLUSH_MS);
     const saveTimer = setInterval(() => save('streaming'), SAVE_MS);
     let status: 'done' | 'cancelled' | 'failed' = 'done';
@@ -302,7 +346,7 @@ export class ChatEngine {
         turn.transcript.push({ role: 'assistant', content: round.text, ...(round.calls.length ? { tool_calls: round.calls } : {}), ...(round.native ? { native: round.native } : {}) });
         if (!round.calls.length) break;
         if (n > MAX_ROUNDS) throw new ModelError(`I stopped after ${MAX_ROUNDS} rounds of steps without finishing. Tell me to continue if you want.`);
-        await this.runCalls(turn, round.calls, ctx, memory);
+        await this.runCalls(turn, round.calls, ctx, memory, decider);
         if (turn.text || pending.text) finish = undefined;
       }
     } catch (err) {
@@ -352,19 +396,19 @@ export class ChatEngine {
 
   /** Runs the calls of one round. Neighbouring read-only calls run together; everything else
    * runs alone and in order, because a later step may depend on it. */
-  private async runCalls(turn: LiveTurn, calls: ToolCall[], ctx: ToolContext, memory: SessionMemory): Promise<void> {
+  private async runCalls(turn: LiveTurn, calls: ToolCall[], ctx: ToolContext, memory: SessionMemory, decider: Decider): Promise<void> {
     for (let i = 0; i < calls.length; ) {
       const batch = [calls[i++]!];
-      const reads = (c: ToolCall) => findTool(c.function.name)?.group === 'read';
+      const reads = (c: ToolCall) => ['read', 'web'].includes(findTool(c.function.name)?.group ?? '');
       while (reads(batch[0]!) && i < calls.length && batch.length < PARALLEL && reads(calls[i]!)) batch.push(calls[i++]!);
-      const results = await Promise.all(batch.map((c) => this.runCall(turn, c, ctx, memory)));
+      const results = await Promise.all(batch.map((c) => this.runCall(turn, c, ctx, memory, decider)));
       ctx.signal.throwIfAborted();
-      batch.forEach((c, at) => turn.transcript.push({ role: 'tool', tool_call_id: c.id, content: results[at]! }));
+      batch.forEach((c, at) => turn.transcript.push({ role: 'tool', tool_call_id: c.id, content: results[at]!.text, ...(results[at]!.images ? { images: results[at]!.images } : {}) }));
     }
   }
 
   /** Runs one call and returns what the model is told. Only stopping the turn throws. */
-  private async runCall(turn: LiveTurn, call: ToolCall, ctx: ToolContext, memory: SessionMemory): Promise<string> {
+  private async runCall(turn: LiveTurn, call: ToolCall, ctx: ToolContext, memory: SessionMemory, decider: Decider): Promise<{ text: string; images?: string[] }> {
     const { name, arguments: args } = call.function;
     const { store } = this.deps;
     let step: Step = { id: call.id, tool: name, group: findTool(name)?.group ?? 'other', title: `Use ${name || 'a tool'}`, status: 'running' };
@@ -376,14 +420,17 @@ export class ChatEngine {
       if (same.length === 3 && same.every((c) => c.function.name === name && c.function.arguments === args)) {
         throw new ToolError('You made this exact call twice already. Use its earlier result, or try something different.');
       }
+      if (findTool(name)?.pack === 'web' && !this.deps.settings.get().web) throw new ToolError('The web is switched off. The user can turn on Web below the message box.');
       const ready: PreparedCall = await prepareCall(name, args, ctx);
       ctx.signal.throwIfAborted();
       step = { ...step, title: ready.title };
       const ask = ready.approval;
       if (ask) {
         step = { ...step, reason: ask.reason, ...(ask.preview ? { preview: ask.preview } : {}) };
-        let decision: string = 'remembered';
-        if (!memory.allowed.has(ask.key)) {
+        const alone = memory.allowed.has(ask.key) ? { decision: 'remembered' } : await decider(name, ready.title, ask);
+        let decision = alone.decision;
+        if (!decision) {
+          if (alone.doubt) step.reason = `${ask.reason} Auto is asking because ${alone.doubt}.`;
           this.update(turn, { ...step, status: 'waiting' });
           const asked = performance.now();
           decision = await this.waitFor(turn, call.id, ctx.signal);
@@ -393,20 +440,46 @@ export class ChatEngine {
         if (decision === 'always') memory.allowed.add(ask.key);
         if (decision === 'deny') {
           this.update(turn, { ...step, status: 'denied' });
-          return 'The user said no to this step. It was not done.';
+          return { text: 'The user said no to this step. It was not done.' };
         }
       }
       started = performance.now();
       this.update(turn, { ...step, status: 'running' });
       const result = await ready.run();
       this.update(turn, { ...step, status: 'done', ms: ms(), output: clip(result.output ?? result.text), ...(result.files?.length ? { files: result.files } : {}) });
-      return result.text;
+      return { text: result.text, ...(result.images ? { images: result.images } : {}) };
     } catch (err) {
       ctx.signal.throwIfAborted();
       const message = err instanceof ToolError ? err.message : `${name} failed: ${err instanceof Error ? err.message : 'unknown error'}`;
       this.update(turn, { ...step, status: 'failed', ms: ms(), output: message });
-      return `Error: ${message}`;
+      return { text: `Error: ${message}` };
     }
+  }
+
+  /** Whether a step may go ahead without asking, under the chat's mode as it is right now. */
+  private async decideAlone(turn: LiveTurn, q: Question): Promise<{ decision?: string; doubt?: string }> {
+    const mode = this.deps.store.get(turn.sessionId)?.mode ?? 'ask';
+    if (mode === 'ask' || q.approval.risk === 'high') return {};
+    if (mode === 'off') return { decision: 'mode-off' };
+    if (q.approval.risk === 'low') return { decision: 'auto-rule' };
+    const exact = `${q.approval.key}\n${q.approval.preview ?? ''}`;
+    if (q.memory.judged.has(exact)) return { decision: 'auto-judge' };
+    const { endpoints, fetch } = this.deps;
+    const said = await judge({
+      endpoint: q.endpoint,
+      apiKey: endpoints.keyFor(q.endpoint.id),
+      model: q.model,
+      action: { tool: q.tool, details: q.approval.preview ?? q.title },
+      folder: q.folder,
+      request: q.request,
+      steps: turn.steps.map((s) => s.title),
+      signal: turn.abort.signal,
+      ...(fetch ? { fetch } : {}),
+    });
+    // The mode may have changed while the check ran.
+    if (!said.allow || this.deps.store.get(turn.sessionId)?.mode === 'ask') return said.reason ? { doubt: said.reason } : {};
+    q.memory.judged.add(exact);
+    return { decision: 'auto-judge' };
   }
 
   private waitFor(turn: LiveTurn, callId: string, signal: AbortSignal): Promise<ApprovalDecision['decision']> {
@@ -425,7 +498,7 @@ export class ChatEngine {
 /** Models refuse a history in which a tool call has no result, which is what stopping a turn
  * halfway leaves behind. */
 function closeCalls(transcript: ChatMessage[]): ChatMessage[] {
-  transcript = transcript.map(withoutNative);
+  transcript = transcript.map(plain);
   const answered = new Set(transcript.flatMap((m) => (m.role === 'tool' ? [m.tool_call_id] : [])));
   const open = transcript.flatMap((m) => ('tool_calls' in m ? (m.tool_calls ?? []) : [])).filter((c) => !answered.has(c.id));
   return [...transcript, ...open.map((c) => ({ role: 'tool' as const, tool_call_id: c.id, content: 'The user stopped before this step finished.' }))];

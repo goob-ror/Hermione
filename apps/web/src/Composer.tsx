@@ -1,5 +1,5 @@
-import type { Endpoint } from '@hermione/protocol';
-import { Folder, Paperclip, Send, Sparkles, Square, X } from 'lucide-react';
+import type { Endpoint, PermissionMode } from '@hermione/protocol';
+import { Folder, Globe, Paperclip, Send, ShieldCheck, ShieldOff, Sparkles, Square, X } from 'lucide-react';
 import { useState, type RefObject } from 'react';
 import { api } from './api.ts';
 
@@ -12,6 +12,10 @@ interface ComposerProps {
   onFiles: (f: File[]) => void;
   folder: string;
   onFolder: (path: string) => Promise<void>;
+  mode: PermissionMode;
+  onMode: (m: PermissionMode) => void;
+  web: boolean;
+  onWeb: (on: boolean) => void;
   endpoint: Endpoint | undefined;
   running: boolean;
   canSend: boolean;
@@ -115,6 +119,20 @@ export function Composer(p: ComposerProps) {
       </form>
       <div className="composer-controls">
         {p.endpoint && p.endpoint.models.length > 0 && <ModelControls endpoint={p.endpoint} onError={p.onError} />}
+        <label className={`quiet-select ${p.mode === 'off' ? 'is-risky' : ''}`} title="When she asks before acting, in this chat">
+          {p.mode === 'off' ? <ShieldOff size={13} /> : <ShieldCheck size={13} />}
+          <span className="sr-only">Permissions</span>
+          <select value={p.mode} onChange={(e) => p.onMode(e.target.value as PermissionMode)}>
+            <option value="ask">Ask first</option>
+            <option value="auto">Auto</option>
+            <option value="off">Don't ask</option>
+          </select>
+        </label>
+        <span className="control-divider" />
+        <button className={`web-button ${p.web ? 'is-on' : ''}`} aria-pressed={p.web} title={p.web ? 'She may search and open the web' : 'She cannot use the web'} onClick={() => p.onWeb(!p.web)}>
+          <Globe size={13} /> {p.web ? 'Web on' : 'Web off'}
+        </button>
+        <span className="control-divider" />
         <FolderControl folder={p.folder} disabled={p.running} onFolder={p.onFolder} onError={p.onError} />
       </div>
     </div>

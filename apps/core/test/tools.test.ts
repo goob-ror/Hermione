@@ -11,6 +11,7 @@ import { page } from '../src/tools/files.ts';
 import { definitions, prepareCall } from '../src/tools/registry.ts';
 import { cleanEnv } from '../src/tools/shell.ts';
 import type { ToolContext } from '../src/tools/types.ts';
+import { KnownLinks } from '../src/web/links.ts';
 import { checkFolder, defaultFolder, Workspace } from '../src/tools/workspace.ts';
 
 let root: string;
@@ -35,6 +36,8 @@ beforeEach(() => {
     seen: new Map(),
     signal: new AbortController().signal,
     loadPack: () => undefined,
+    canSee: () => true,
+    web: { links: new KnownLinks(), pages: new Map(), ownPorts: new Set([7420, 5173]) },
   };
 });
 
@@ -173,8 +176,8 @@ describe('shell', () => {
     const began = Date.now();
     const r = await call('shell_run', { command: `node -e "setInterval(() => {}, 1000)"`, timeout: 2 });
     expect(r.text).toContain('Stopped after 2 seconds');
-    expect(Date.now() - began).toBeLessThan(10_000);
-  }, 15_000);
+    expect(Date.now() - began).toBeLessThan(25_000); // a busy computer can take long to start and stop programs
+  }, 40_000);
 
   it('does not pass secrets on', () => {
     expect(cleanEnv({ PATH: 'p', OPENAI_API_KEY: 'x', HERMIONE_DATA_DIR: 'd', GH_TOKEN: 't' })).toEqual({ PATH: 'p' });

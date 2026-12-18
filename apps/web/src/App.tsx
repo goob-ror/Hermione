@@ -1,4 +1,4 @@
-import type { Endpoint, FileRef, HermioneEvent, Session } from '@hermione/protocol';
+import type { Endpoint, FileRef, HermioneEvent, Session, Settings as Choices } from '@hermione/protocol';
 import { ArrowLeft, LockKeyhole, Menu, PanelRight, Plus, Search, Settings as SettingsIcon, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, connectEvents } from './api.ts';
@@ -40,6 +40,7 @@ export function App() {
   const inSettings = hash === '#/settings';
   const [sessions, setSessions] = useState<Session[]>([]);
   const [endpoints, setEndpoints] = useState<Endpoint[]>();
+  const [choices, setChoices] = useState<Choices>();
   const [connected, setConnected] = useState(true);
   const [error, setError] = useState<string>();
   const [search, setSearch] = useState('');
@@ -62,16 +63,20 @@ export function App() {
     document.documentElement.dataset.theme = theme;
   }, [theme]);
 
+  const loadChoices = useCallback(() => void api.getSettings().then(setChoices, fail), [fail]);
+
   useEffect(() => {
     loadSessions();
     loadEndpoints();
+    loadChoices();
     return connectEvents((e) => {
       if (e.type === 'core.ready') setError(undefined);
       if (e.type === 'session.changed' || e.type === 'core.ready') loadSessions();
       if (e.type === 'endpoint.changed' || e.type === 'core.ready') loadEndpoints();
+      if (e.type === 'settings.changed' || e.type === 'core.ready') loadChoices();
       for (const fn of listeners.current) fn(e);
     }, setConnected);
-  }, [loadSessions, loadEndpoints]);
+  }, [loadSessions, loadEndpoints, loadChoices]);
 
   // Another chat or page: what the panel showed belongs to the old one.
   useEffect(() => {
@@ -206,13 +211,14 @@ export function App() {
         )}
         <ErrorBoundary key={hash}>
         {inSettings ? (
-          <Settings endpoints={endpoints} refresh={loadEndpoints} onError={setError} theme={theme} setTheme={setTheme} />
+          <Settings choices={choices} endpoints={endpoints} refresh={loadEndpoints} onError={setError} theme={theme} setTheme={setTheme} />
         ) : (
           <Chat
             key={sessionId ?? 'new'}
             sessionId={sessionId}
             sessions={sessions}
             endpoint={endpoints?.find((e) => e.isDefault)}
+            choices={choices}
             ready={endpoints !== undefined}
             listen={listen}
             avatar={avatar}

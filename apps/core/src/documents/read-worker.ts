@@ -1,5 +1,6 @@
 // Runs in a worker thread (see read.ts). Turns a document into Markdown.
 import { gfm } from '@joplin/turndown-plugin-gfm';
+import { createRequire } from 'node:module';
 import mammoth from 'mammoth';
 import { readFileSync } from 'node:fs';
 import { parentPort, workerData } from 'node:worker_threads';
@@ -119,11 +120,57 @@ function pptx(bytes: Buffer): string {
     .join('\n\n');
 }
 
-const { path, type } = workerData as { path: string; type: string };
+/** The little of the DOM used here. domino's own types only exist inside TypeScript's browser library. */
+interface El {
+  textContent: string | null;
+  remove(): void;
+  getAttribute(name: string): string | null;
+  setAttribute(name: string, value: string): void;
+  removeAttribute(name: string): void;
+  querySelectorAll(selector: string): Iterable<El>;
+}
+interface Doc extends El {
+  title: string;
+  body: El;
+}
+
+/** The readable part of a web page. `base` is its address, for links that are relative to it. */
+function html(bytes: Buffer): string {
+  const domino = createRequire(import.meta.url)('@mixmark-io/domino') as { createDocument(html: string): Doc };
+  const doc = domino.createDocument(bytes.toString('utf8'));
+  const title = doc.title.replace(/\s+/g, ' ').trim();
+  for (const el of doc.querySelectorAll('script, style, noscript, template, svg, canvas, iframe, object, form, dialog, button, nav, footer, [role="navigation"], a[hreflang], .mw-editsection, [hidden], [aria-hidden="true"]')) el.remove();
+  // The main part alone, when the page marks one and it holds most of the words.
+  const length = (el: El) => (el.textContent ?? '').replace(/\s+/g, ' ').length;
+  const main = [...doc.querySelectorAll('main, article, [role="main"]')].sort((a, b) => length(b) - length(a))[0];
+  const root = main && length(main) > Math.max(300, length(doc.body) * 0.3) ? main : doc.body;
+  for (const a of root.querySelectorAll('a[href]')) {
+    const href = a.getAttribute('href')!;
+    if (href.startsWith('#') || !URL.canParse(href, base) || !/^https?:$/.test(new URL(href, base).protocol)) a.removeAttribute('href');
+    else a.setAttribute('href', new URL(href, base).href);
+    a.removeAttribute('title');
+  }
+  const turndown = new TurndownService({ headingStyle: 'atx', bulletListMarker: '-', codeBlockStyle: 'fenced' });
+  turndown.use(gfm);
+  turndown.addRule('picture', { filter: 'img', replacement: (_, el) => ((el as unknown as El).getAttribute('alt') ? `[picture: ${(el as unknown as El).getAttribute('alt')}]` : '') });
+  const text = turndown
+    .turndown(root as unknown as Parameters<typeof turndown.turndown>[0])
+    .replace(/\[\s*\]\([^)]*\)/g, '')
+    .replace(/\[\s*([^[\]]*?)\s*\]\(/g, (_, t: string) => `[${t.replace(/\s+/g, ' ')}](`)
+    .replace(/\]\(\S*\\[()]\S*/g, (url) => url.replace(/\\([()])/g, '$1'))
+    .replace(/^(\s*)-   /gm, '$1- ')
+    .replace(/^\s*-\s*\n/gm, '')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+  return title && text ? `Title: ${title}\n\n${text}` : text;
+}
+
+const { path, type, base } = workerData as { path: string; type: string; base?: string };
 try {
   const bytes = readFileSync(path);
-  const read = { '.docx': docx, '.pdf': pdf, '.xlsx': xlsx, '.pptx': pptx }[type]!;
-  parentPort!.postMessage({ text: (await read(bytes)).trim() || '[This document has no text.]' });
+  const read = { '.docx': docx, '.pdf': pdf, '.xlsx': xlsx, '.pptx': pptx, '.html': html }[type]!;
+  parentPort!.postMessage({ text: (await read(bytes)).trim() || (type === '.html' ? '' : '[This document has no text.]') });
 } catch (err) {
   parentPort!.postMessage({ error: err instanceof Error ? err.message.slice(0, 300) : 'unknown error' });
 }

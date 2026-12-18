@@ -849,6 +849,40 @@
               "type": "string"
             },
             "type": {
+              "const": "settings.changed",
+              "type": "string"
+            },
+            "data": {
+              "type": "object",
+              "properties": {}
+            }
+          }
+        },
+        {
+          "additionalProperties": false,
+          "type": "object",
+          "required": [
+            "seq",
+            "at",
+            "type",
+            "data"
+          ],
+          "properties": {
+            "seq": {
+              "minimum": 1,
+              "type": "integer"
+            },
+            "at": {
+              "description": "ISO time",
+              "type": "string"
+            },
+            "traceId": {
+              "type": "string"
+            },
+            "sessionId": {
+              "type": "string"
+            },
+            "type": {
               "const": "turn.started",
               "type": "string"
             },
@@ -1023,6 +1057,10 @@
                         },
                         {
                           "const": "run",
+                          "type": "string"
+                        },
+                        {
+                          "const": "web",
                           "type": "string"
                         },
                         {
@@ -1309,6 +1347,10 @@
                   },
                   {
                     "const": "run",
+                    "type": "string"
+                  },
+                  {
+                    "const": "web",
                     "type": "string"
                   },
                   {
@@ -1618,6 +1660,23 @@
         }
       }
     },
+    "PermissionMode": {
+      "$id": "PermissionMode",
+      "anyOf": [
+        {
+          "const": "ask",
+          "type": "string"
+        },
+        {
+          "const": "auto",
+          "type": "string"
+        },
+        {
+          "const": "off",
+          "type": "string"
+        }
+      ]
+    },
     "Pong": {
       "$id": "Pong",
       "additionalProperties": false,
@@ -1664,6 +1723,7 @@
         "id",
         "title",
         "folder",
+        "mode",
         "createdAt",
         "updatedAt",
         "running"
@@ -1677,6 +1737,23 @@
         },
         "folder": {
           "type": "string"
+        },
+        "mode": {
+          "$id": "PermissionMode",
+          "anyOf": [
+            {
+              "const": "ask",
+              "type": "string"
+            },
+            {
+              "const": "auto",
+              "type": "string"
+            },
+            {
+              "const": "off",
+              "type": "string"
+            }
+          ]
         },
         "createdAt": {
           "type": "string"
@@ -1707,6 +1784,7 @@
             "id",
             "title",
             "folder",
+            "mode",
             "createdAt",
             "updatedAt",
             "running"
@@ -1720,6 +1798,23 @@
             },
             "folder": {
               "type": "string"
+            },
+            "mode": {
+              "$id": "PermissionMode",
+              "anyOf": [
+                {
+                  "const": "ask",
+                  "type": "string"
+                },
+                {
+                  "const": "auto",
+                  "type": "string"
+                },
+                {
+                  "const": "off",
+                  "type": "string"
+                }
+              ]
             },
             "createdAt": {
               "type": "string"
@@ -1807,6 +1902,10 @@
                         },
                         {
                           "const": "run",
+                          "type": "string"
+                        },
+                        {
+                          "const": "web",
                           "type": "string"
                         },
                         {
@@ -2055,8 +2154,73 @@
         "folder": {
           "maxLength": 1000,
           "type": "string"
+        },
+        "mode": {
+          "$id": "PermissionMode",
+          "anyOf": [
+            {
+              "const": "ask",
+              "type": "string"
+            },
+            {
+              "const": "auto",
+              "type": "string"
+            },
+            {
+              "const": "off",
+              "type": "string"
+            }
+          ]
         }
       }
+    },
+    "Settings": {
+      "$id": "Settings",
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "web",
+        "newChatMode"
+      ],
+      "properties": {
+        "web": {
+          "type": "boolean"
+        },
+        "newChatMode": {
+          "anyOf": [
+            {
+              "const": "ask",
+              "type": "string"
+            },
+            {
+              "const": "auto",
+              "type": "string"
+            }
+          ]
+        }
+      }
+    },
+    "SettingsUpdate": {
+      "additionalProperties": false,
+      "type": "object",
+      "properties": {
+        "web": {
+          "type": "boolean"
+        },
+        "newChatMode": {
+          "anyOf": [
+            {
+              "const": "ask",
+              "type": "string"
+            },
+            {
+              "const": "auto",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "$id": "SettingsUpdate"
     },
     "Step": {
       "$id": "Step",
@@ -2088,6 +2252,10 @@
             },
             {
               "const": "run",
+              "type": "string"
+            },
+            {
+              "const": "web",
               "type": "string"
             },
             {

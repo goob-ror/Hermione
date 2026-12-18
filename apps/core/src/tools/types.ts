@@ -1,9 +1,10 @@
 import type { FileRef, Step } from '@hermione/protocol';
 import type { Static, TSchema } from '@sinclair/typebox';
 import type { Changes } from './changes.ts';
+import type { KnownLinks } from '../web/links.ts';
 import type { Workspace } from './workspace.ts';
 
-export type Pack = 'core' | 'documents';
+export type Pack = 'core' | 'documents' | 'web';
 
 export interface ToolContext {
   workspace: Workspace;
@@ -12,6 +13,18 @@ export interface ToolContext {
   seen: Map<string, string>;
   signal: AbortSignal;
   loadPack: (pack: Pack) => void;
+  /** Whether the model in use can look at pictures. */
+  canSee: () => boolean;
+  web: WebContext;
+}
+
+export interface WebContext {
+  links: KnownLinks;
+  /** Pages read lately, so their later parts need no second download. */
+  pages: Map<string, { url: string; text: string }>;
+  /** Ports of Hermione's own service and page. Never opened: they answer without a key. */
+  ownPorts: ReadonlySet<number>;
+  fetch?: typeof fetch;
 }
 
 export interface ToolResult {
@@ -20,17 +33,24 @@ export interface ToolResult {
   /** What the user sees, when it should differ. */
   output?: string;
   files?: FileRef[];
+  /** Pictures for the model, as data addresses. Sent while the turn runs, never saved. */
+  images?: string[];
+}
+
+export interface Approval {
+  reason: string;
+  preview?: string;
+  /** "Always allow" covers later calls with the same key. */
+  key: string;
+  /** What happens outside Ask mode. `low`: goes ahead, because it can be undone. `check`: Auto
+   * asks the judge. `high`: the user is asked in every mode. */
+  risk: 'low' | 'check' | 'high';
 }
 
 /** A checked call, ready to run. Anything that needs a yes says so here, before it runs. */
 export interface PreparedCall {
   title: string;
-  approval?: {
-    reason: string;
-    preview?: string;
-    /** "Always allow" covers later calls with the same key. */
-    key: string;
-  };
+  approval?: Approval;
   run: () => Promise<ToolResult>;
 }
 

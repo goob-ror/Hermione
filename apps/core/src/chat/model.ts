@@ -8,11 +8,11 @@ export interface ToolCall {
 }
 
 /** `native` is the reply exactly as Anthropic sent it. Its signed thinking has to go back
- * unchanged while a turn is running; it is not saved. */
+ * unchanged while a turn is running; it is not saved. `images` are data addresses of pictures a tool made. Like `native`, they last for the turn. */
 export type ChatMessage =
   | { role: 'system' | 'user'; content: string }
   | { role: 'assistant'; content: string; tool_calls?: ToolCall[]; native?: object[] }
-  | { role: 'tool'; tool_call_id: string; content: string };
+  | { role: 'tool'; tool_call_id: string; content: string; images?: string[] };
 
 export interface ModelRequest {
   endpoint: Endpoint;
@@ -109,7 +109,7 @@ async function* openAiChunks(req: ModelRequest, signal: AbortSignal, alive: () =
   const base = endpoint.kind === 'ollama' ? `${endpoint.baseUrl}/v1` : endpoint.baseUrl;
   const known = endpoint.models.find((m) => m.id === model);
   const reason = req.thinking === 'on' || (req.thinking === 'auto' && known?.supportsEffort);
-  const body = { model, messages: req.messages.map(withoutNative), stream: true, ...(req.tools?.length ? { tools: req.tools } : {}) };
+  const body = { model, messages: toOpenAi(req.messages), stream: true, ...(req.tools?.length ? { tools: req.tools } : {}) };
   const optional = { stream_options: { include_usage: true }, ...(reason ? { reasoning_effort: req.effort } : {}) };
   const send = (payload: object) =>
     (req.fetch ?? fetch)(`${base}/chat/completions`, {
@@ -126,6 +126,11 @@ async function* openAiChunks(req: ModelRequest, signal: AbortSignal, alive: () =
     if ((res.status === 400 || res.status === 422) && /stream_options|reasoning/i.test(text)) {
       // Some servers reject settings they do not know. The reply matters more.
       res = await send(body);
+      text = res.ok ? '' : await res.text();
+    }
+    if ((res.status === 400 || res.status === 422 || res.status === 404) && /image|vision|multimodal/i.test(text) && req.messages.some((m) => 'images' in m)) {
+      // The model cannot look at pictures after all.
+      res = await send({ ...body, messages: req.messages.map(plain) });
       text = res.ok ? '' : await res.text();
     }
     if (!res.ok) throw httpError(res.status, text, model);
@@ -149,10 +154,28 @@ async function* openAiChunks(req: ModelRequest, signal: AbortSignal, alive: () =
   if (calls.list.length) yield { type: 'calls', calls: calls.list };
 }
 
-export function withoutNative(m: ChatMessage): ChatMessage {
-  if (!('native' in m)) return m;
-  const { native: _, ...rest } = m;
+/** A message without what only lasts for a turn: this is what is saved. */
+export function plain(m: ChatMessage): ChatMessage {
+  if (!('native' in m) && !('images' in m)) return m;
+  const { native: _n, images: _i, ...rest } = m as ChatMessage & { native?: unknown; images?: unknown };
   return rest;
+}
+
+/** Here only user messages can hold pictures, so those of a round follow its results. */
+function toOpenAi(messages: ChatMessage[]): object[] {
+  const out: object[] = [];
+  let images: string[] = [];
+  const flush = () => {
+    if (images.length) out.push({ role: 'user', content: [{ type: 'text', text: '[The pictures from the steps above]' }, ...images.map((url) => ({ type: 'image_url', image_url: { url } }))] });
+    images = [];
+  };
+  for (const m of messages) {
+    if (m.role !== 'tool') flush();
+    out.push(plain(m));
+    if (m.role === 'tool' && m.images) images.push(...m.images);
+  }
+  flush();
+  return out;
 }
 
 /** Puts tool calls back together from the pieces they are streamed in. */

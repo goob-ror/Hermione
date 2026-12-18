@@ -16,10 +16,14 @@ Phase 1 (core and chat), in progress. What works today:
   commands wait for approval; file changes can be reviewed and undone.
 - Documents: read DOCX, PDF, XLSX and PPTX; write DOCX, PDF, XLSX and PPTX; design PDF and PNG
   pages (needs Chrome or Edge).
+- Web (off until switched on): search, read pages and PDFs, capture pages as pictures the model
+  can look at. Searches go to Exa's public service. Captures need Chrome or Edge.
+- Permission modes per chat: Ask first, Auto (rules, then a check by the model, then you) and
+  Don't ask. Dangerous steps ask in every mode.
 - `apps/web`: chat, approvals, document and changes panel, attachments, providers, themes.
 - `native/supervisor`: skeleton only; nothing uses it yet.
 
-Not there yet: web tools, MCP and skills, permission modes, keys in the system's credential store,
+Not there yet: MCP and skills, keys in the system's credential store,
 reading scanned documents, coding features beyond the basic tools, voice, the Live2D avatar.
 
 ## Layout

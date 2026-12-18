@@ -1,4 +1,4 @@
-import type { FileRef, Message, MessageStats, Session, Step } from '@hermione/protocol';
+import type { FileRef, Message, MessageStats, PermissionMode, Session, Step } from '@hermione/protocol';
 import { randomUUID } from 'node:crypto';
 import type { Db } from '../db.ts';
 import { Changes } from '../tools/changes.ts';
@@ -34,7 +34,7 @@ export interface MessagePatch {
   stats?: MessageStats | undefined;
 }
 
-const SESSION_COLUMNS = 'id, title, folder, created_at AS createdAt, updated_at AS updatedAt';
+const SESSION_COLUMNS = 'id, title, folder, mode, created_at AS createdAt, updated_at AS updatedAt';
 export const NEW_TITLE = 'New chat';
 
 /** One earlier exchange, as the model should see it. */
@@ -74,10 +74,10 @@ export class ChatStore {
     return this.db.prepare(`SELECT ${SESSION_COLUMNS} FROM sessions WHERE id = ?`).get(id) as unknown as StoredSession | undefined;
   }
 
-  create(folder: string): StoredSession {
+  create(folder: string, mode: PermissionMode = 'ask'): StoredSession {
     const id = randomUUID();
     const now = new Date().toISOString();
-    this.db.prepare('INSERT INTO sessions (id, title, folder, created_at, updated_at) VALUES (?, ?, ?, ?, ?)').run(id, NEW_TITLE, folder, now, now);
+    this.db.prepare('INSERT INTO sessions (id, title, folder, mode, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(id, NEW_TITLE, folder, mode, now, now);
     return this.get(id)!;
   }
 
@@ -87,6 +87,10 @@ export class ChatStore {
 
   setFolder(id: string, folder: string): void {
     this.db.prepare('UPDATE sessions SET folder = ? WHERE id = ?').run(folder, id);
+  }
+
+  setMode(id: string, mode: PermissionMode): void {
+    this.db.prepare('UPDATE sessions SET mode = ? WHERE id = ?').run(mode, id);
   }
 
   delete(id: string): void {

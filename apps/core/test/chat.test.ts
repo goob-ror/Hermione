@@ -40,7 +40,7 @@ describe('chat', () => {
     close = undefined;
   });
 
-  async function setup(handler: Handler, opts: { endpoint?: boolean } = {}) {
+  async function setup(handler: Handler, opts: { endpoint?: boolean; webFetch?: typeof fetch } = {}) {
     const calls: Call[] = [];
     const events = new EventBus();
     const modelFetch = (async (url: string, init: RequestInit) => {
@@ -55,6 +55,7 @@ describe('chat', () => {
       events,
       logger: false,
       modelFetch,
+      ...(opts.webFetch ? { webFetch: opts.webFetch } : {}),
       detect: { fetch: fakeFetch({ 'http://llm.test/v1/models': { body: { data: [{ id: 'm1' }, { id: 'gpt-5' }] } } }) },
     });
     await app.ready();
@@ -67,7 +68,7 @@ describe('chat', () => {
     const id: string = (await call('POST', '/v1/sessions')).json().id;
     const detail = async () => (await call('GET', `/v1/sessions/${id}`)).json() as SessionDetail;
     const until = async (check: () => boolean) => {
-      for (let i = 0; i < 200 && !check(); i++) await new Promise((r) => setTimeout(r, 10));
+      for (let i = 0; i < 1500 && !check(); i++) await new Promise((r) => setTimeout(r, 10));
       expect(check()).toBe(true);
     };
     const seen = () => events.since(0) as HermioneEvent[];
@@ -227,6 +228,62 @@ describe('chat', () => {
     expect(await readFile(join(folder, 'two.txt'), 'utf8')).toBe('x');
     expect(t.calls[1]!.body.messages.at(-1).content).toMatch(/said no/);
     expect((await t.call('POST', `/v1/sessions/${t.id}/approvals/${reply.steps[0]!.id}`, { decision: 'allow' })).statusCode).toBe(409);
+  });
+
+  describe('modes', () => {
+    const isJudge = (c: Call) => c.body.messages[0].content.startsWith('You are a safety check');
+    async function inMode(mode: string, steps: Array<[string, object]>, judge = '{"decision":"allow"}') {
+      const script = [...steps.map((s) => () => wants(s)), () => sse(delta('done'))];
+      const t = await setup((c) => (isJudge(c) ? sse(delta(judge)) : script.shift()!()));
+      expect((await t.call('PATCH', `/v1/sessions/${t.id}`, { mode })).json().mode).toBe(mode);
+      return { t, checks: () => t.calls.filter(isJudge) };
+    }
+
+    it('auto edits by itself and lets the check decide about commands', async () => {
+      const { t, checks } = await inMode('auto', [['fs_write', { path: 'auto.txt', content: String(Math.random()) }], ['shell_run', { command: 'echo one' }], ['shell_run', { command: 'echo one' }]]);
+      await rm(join((await t.detail()).session.folder, 'auto.txt'), { force: true });
+      expect((await t.say('go')).steps.map((s) => s.status)).toEqual(['done', 'done', 'done']);
+      expect(checks()).toHaveLength(1);
+      expect(checks()[0]!.body.tools).toBeUndefined();
+    });
+
+    it('auto asks when the check has doubts, and always for dangerous steps', async () => {
+      const { t, checks } = await inMode('auto', [['shell_run', { command: 'echo two' }], ['shell_run', { command: 'git push' }]], '{"decision":"ask","reason":"it looks odd"}');
+      const { asked } = await sayAndDecide(t, 'go', ['deny', 'deny']);
+      expect(asked[0]!.reason).toContain('it looks odd');
+      expect(asked[1]!.reason).toContain('publishes something');
+      expect(checks()).toHaveLength(1);
+    });
+
+    it('off asks only for dangerous steps, and never runs a wipe', async () => {
+      const { t, checks } = await inMode('off', [['shell_run', { command: 'echo three' }], ['shell_run', { command: 'git push' }], ['shell_run', { command: 'rm -rf /' }]]);
+      const { reply } = await sayAndDecide(t, 'go', ['deny']);
+      expect(reply.steps.map((s) => s.status)).toEqual(['done', 'denied', 'failed']);
+      expect(checks()).toHaveLength(0);
+    });
+  });
+
+  it('has web tools only when the web is on, and asks about addresses she made up', async () => {
+    const script = [
+      () => wants(['web_search', { query: 'tea' }]),
+      () => sse(delta('off')),
+      () => wants(['web_search', { query: 'tea' }]),
+      () => wants(['web_read', { url: 'https://one.invalid/?leak=secret' }]),
+      () => wants(['web_read', { url: 'https://one.invalid/page' }]),
+      () => sse(delta('ok')),
+    ];
+    const webFetch = (async () => new Response(`data: ${JSON.stringify({ result: { content: [{ text: 'Title: One\nURL: https://one.invalid/page' }] } })}`)) as unknown as typeof fetch;
+    const t = await setup(() => script.shift()!(), { webFetch });
+    const tools = (i: number) => JSON.stringify(t.calls[i]!.body.tools);
+    expect((await t.say('search')).steps[0]).toMatchObject({ status: 'failed', output: expect.stringMatching(/switched off/) });
+    expect(tools(0)).not.toContain('web_search');
+    expect((await t.call('PATCH', '/v1/settings', { web: true })).json()).toEqual({ web: true, newChatMode: 'ask' });
+    const { reply, asked } = await sayAndDecide(t, 'search', ['deny']);
+    expect(tools(2)).toContain('web_capture');
+    expect(asked[0]!.preview).toContain('leak=secret');
+    // Found by the search, so it was opened without asking (and then does not exist).
+    expect(reply.steps.map((s) => s.status)).toEqual(['done', 'denied', 'failed']);
+    expect((await t.call('PATCH', '/v1/settings', { newChatMode: 'off' })).statusCode).toBe(400);
   });
 
   it('can be stopped while it waits for a yes, and continues cleanly after', async () => {

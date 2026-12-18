@@ -123,6 +123,11 @@ async function* read(stream: AsyncIterable<Anthropic.RawMessageStreamEvent>, mod
   }
 }
 
+function withImages(text: string, images: string[] = []): string | Array<Anthropic.TextBlockParam | Anthropic.ImageBlockParam> {
+  if (!images.length) return text;
+  return [{ type: 'text', text }, ...images.map((url) => ({ type: 'image' as const, source: { type: 'base64' as const, media_type: 'image/png' as const, data: url.slice(url.indexOf(',') + 1) } }))];
+}
+
 function parseInput(json: string): object {
   try {
     const value: unknown = JSON.parse(json);
@@ -146,7 +151,7 @@ export function toAnthropic(messages: ChatMessage[], keepThinking = true): Anthr
   for (const m of messages) {
     if (m.role === 'tool') {
       if (!results) out.push({ role: 'user', content: (results = []) });
-      results.push({ type: 'tool_result', tool_use_id: m.tool_call_id, content: m.content, ...(m.content.startsWith('Error:') ? { is_error: true } : {}) });
+      results.push({ type: 'tool_result', tool_use_id: m.tool_call_id, content: withImages(m.content, m.images), ...(m.content.startsWith('Error:') ? { is_error: true } : {}) });
       continue;
     }
     results = undefined;

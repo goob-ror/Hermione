@@ -36,35 +36,42 @@ export interface RenderOptions {
   signal: AbortSignal;
 }
 
-export async function render(html: string, opts: RenderOptions): Promise<Uint8Array> {
+/** Runs the browser once, with its own empty profile, and returns the file it made. */
+export async function chrome(
+  args: (dir: string) => string[],
+  opts: { out?: string | undefined; keep?: number; signal: AbortSignal; before?: (dir: string) => Promise<unknown> },
+): Promise<{ output: string; bytes?: Uint8Array; timedOut: boolean }> {
   const browser = findBrowser();
-  if (!browser) throw new ToolError('Making PDFs and pictures needs Chrome or Edge, and neither was found.');
+  if (!browser) throw new ToolError('This needs Chrome or Edge, and neither was found.');
   const dir = await mkdtemp(join(tmpdir(), 'hermione-render-'));
   try {
-    const page = join(dir, 'page.html');
-    const out = join(dir, `out.${opts.to}`);
-    await writeFile(page, guarded(html));
-    const args = [
-      '--headless=new',
-      '--disable-gpu',
-      '--no-first-run',
-      '--disable-extensions',
-      '--disable-background-networking',
-      '--host-resolver-rules=MAP * ~NOTFOUND',
-      `--user-data-dir=${join(dir, 'profile')}`,
-      ...(opts.to === 'pdf'
-        ? ['--no-pdf-header-footer', `--print-to-pdf=${out}`]
-        : ['--hide-scrollbars', '--force-device-scale-factor=2', `--window-size=${opts.width ?? 1200},${opts.height ?? 1600}`, `--screenshot=${out}`]),
-      pathToFileURL(page).href,
-    ];
-    const r = await runProcess(browser, args, { timeoutMs: 60_000, signal: opts.signal });
-    const bytes = await readFile(out).catch(() => undefined);
-    if (!bytes?.length) throw new ToolError(r.timedOut ? 'The page took too long to draw.' : 'The browser could not draw the page.');
-    return new Uint8Array(bytes);
+    await opts.before?.(dir);
+    const r = await runProcess(
+      browser,
+      ['--headless=new', '--disable-gpu', '--no-first-run', '--disable-extensions', '--disable-background-networking', `--user-data-dir=${join(dir, 'profile')}`, ...args(dir)],
+      { cwd: dir, timeoutMs: 60_000, signal: opts.signal, ...(opts.keep ? { keep: opts.keep } : {}) },
+    );
+    const bytes = opts.out ? await readFile(join(dir, opts.out)).catch(() => undefined) : undefined;
+    return { output: r.output, timedOut: r.timedOut, ...(bytes?.length ? { bytes: new Uint8Array(bytes) } : {}) };
   } finally {
     // Chrome can hold its profile open for a moment after it exits.
     await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }).catch(() => undefined);
   }
+}
+
+export async function render(html: string, opts: RenderOptions): Promise<Uint8Array> {
+  const r = await chrome(
+    (dir) => [
+      '--host-resolver-rules=MAP * ~NOTFOUND',
+      ...(opts.to === 'pdf'
+        ? ['--no-pdf-header-footer', `--print-to-pdf=${join(dir, 'out.pdf')}`]
+        : ['--hide-scrollbars', '--force-device-scale-factor=2', `--window-size=${opts.width ?? 1200},${opts.height ?? 1600}`, `--screenshot=${join(dir, 'out.png')}`]),
+      pathToFileURL(join(dir, 'page.html')).href,
+    ],
+    { out: `out.${opts.to}`, signal: opts.signal, before: (dir) => writeFile(join(dir, 'page.html'), guarded(html)) },
+  );
+  if (!r.bytes) throw new ToolError(r.timedOut ? 'The page took too long to draw.' : 'The browser could not draw the page.');
+  return r.bytes;
 }
 
 /** Markdown as a clean A4 report. */

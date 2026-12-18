@@ -9,12 +9,12 @@ export function isDocument(path: string): boolean {
   return TYPES.has(extname(path).toLowerCase());
 }
 
-/** The text of a document as Markdown. Parsing runs in a worker with limits, so a broken or
+/** The text of a document as Markdown, or of a saved web page when given its address. Parsing runs in a worker with limits, so a broken or
  * hostile file can neither freeze the core nor use up its memory. */
-export function readDocument(path: string, signal?: AbortSignal): Promise<string> {
+export function readDocument(path: string, signal?: AbortSignal, base?: string): Promise<string> {
   return new Promise((resolve, reject) => {
     const worker = new Worker(new URL('./read-worker.ts', import.meta.url), {
-      workerData: { path, type: extname(path).toLowerCase() },
+      workerData: { path, base, type: extname(path).toLowerCase() },
       resourceLimits: { maxOldGenerationSizeMb: 768 },
     });
     const finish = (act: () => void) => {

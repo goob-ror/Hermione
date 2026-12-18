@@ -1,4 +1,4 @@
-import type { Endpoint, EndpointKindInput, Effort, Thinking } from '@hermione/protocol';
+import type { Endpoint, EndpointKindInput, Effort, Settings as Choices, SettingsUpdate, Thinking } from '@hermione/protocol';
 import { Moon, Plus, Sun } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { api } from './api.ts';
@@ -19,6 +19,7 @@ const EXAMPLES = [
 ];
 
 interface SettingsProps {
+  choices: Choices | undefined;
   endpoints: Endpoint[] | undefined;
   refresh: () => void;
   onError: (m: string) => void;
@@ -26,9 +27,10 @@ interface SettingsProps {
   setTheme: (t: string) => void;
 }
 
-export function Settings({ endpoints, refresh, onError, theme, setTheme }: SettingsProps) {
+export function Settings({ choices, endpoints, refresh, onError, theme, setTheme }: SettingsProps) {
   const [name, setName] = usePreference('name');
   const [adding, setAdding] = useState(false);
+  const choose = (patch: SettingsUpdate) => void api.updateSettings(patch).catch((err: Error) => onError(err.message));
   const empty = endpoints?.length === 0;
 
   return (
@@ -82,9 +84,24 @@ export function Settings({ endpoints, refresh, onError, theme, setTheme }: Setti
         <div className="settings-title">
           <h2>What she may do</h2>
         </div>
+        <div className="setting-row">
+          <label htmlFor="new-chats">New chats start with</label>
+          <select id="new-chats" value={choices?.newChatMode ?? 'ask'} disabled={!choices} onChange={(e) => choose({ newChatMode: e.target.value as Choices['newChatMode'] })}>
+            <option value="ask">Ask first</option>
+            <option value="auto">Auto</option>
+          </select>
+        </div>
+        <div className="setting-row">
+          <label htmlFor="web-on">Use the web</label>
+          <input id="web-on" type="checkbox" checked={choices?.web ?? false} disabled={!choices} onChange={(e) => choose({ web: e.target.checked })} />
+        </div>
         <ul className="settings-list">
           <li>She reads files in the chat's folder and the files you attach, without asking.</li>
-          <li>She asks before she changes a file, runs a command or opens a file that may hold passwords.</li>
+          <li>Ask first: she asks before she changes a file or runs a command.</li>
+          <li>Auto: she edits files in the folder by herself. A quick check by the model decides about commands, and you are asked when it has doubts. Each check is a small extra request.</li>
+          <li>Don't ask: can be chosen for one chat at a time, below the message box.</li>
+          <li>In every mode she asks before dangerous steps, such as deleting, publishing, or opening files that may hold passwords.</li>
+          <li>Web searches go to Exa, a search service. Pages are opened without your sign-ins, and your home network is off limits.</li>
           <li>File changes can be undone from the chat. What commands do cannot.</li>
           <li>Everything the model reads is sent to the provider you connected.</li>
         </ul>

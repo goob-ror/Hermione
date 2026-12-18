@@ -1,5 +1,5 @@
 import websocket from '@fastify/websocket';
-import { ClientMessage, PROTOCOL_VERSION, WS_PROTOCOL, WS_TOKEN_PREFIX, type HermioneEvent } from '@hermione/protocol';
+import { ClientMessage, PROTOCOL_VERSION, Settings, SettingsUpdate, WS_PROTOCOL, WS_TOKEN_PREFIX, type HermioneEvent } from '@hermione/protocol';
 import { Value } from '@sinclair/typebox/value';
 import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
 import { randomUUID } from 'node:crypto';
@@ -12,6 +12,7 @@ import type { DetectOptions } from './endpoints/detect.ts';
 import { endpointRoutes } from './endpoints/routes.ts';
 import { EndpointStore } from './endpoints/store.ts';
 import { EventBus } from './events.ts';
+import { SettingsStore } from './settings.ts';
 import { tokenMatches } from './token.ts';
 
 export const VERSION = '0.1.0';
@@ -24,6 +25,8 @@ export interface ServerDeps {
   detect?: DetectOptions;
   /** Replaces the network for model calls in tests. */
   modelFetch?: typeof fetch;
+  /** Replaces the network for web searches in tests. */
+  webFetch?: typeof fetch;
   logger?: boolean;
 }
 
@@ -126,11 +129,27 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
   const endpoints = new EndpointStore(db);
   const chats = new ChatStore(db);
   chats.failInterrupted();
-  const engine = new ChatEngine({ store: chats, endpoints, events, dataDir: config.dataDir, ...(deps.modelFetch ? { fetch: deps.modelFetch } : {}) });
+  const settings = new SettingsStore(db);
+  const engine = new ChatEngine({
+    store: chats,
+    endpoints,
+    events,
+    settings,
+    dataDir: config.dataDir,
+    ownPorts: new Set([config.port, ...config.webOrigins.map((o) => Number(new URL(o).port))]),
+    ...(deps.modelFetch ? { fetch: deps.modelFetch } : {}),
+    ...(deps.webFetch ? { webFetch: deps.webFetch } : {}),
+  });
 
   await app.register(async (scoped) => {
     await endpointRoutes(scoped, { store: endpoints, events, ...(deps.detect ? { detect: deps.detect } : {}) });
-    await chatRoutes(scoped, { store: chats, engine, events, dataDir: config.dataDir });
+    await chatRoutes(scoped, { store: chats, engine, events, settings, dataDir: config.dataDir });
+    scoped.get('/v1/settings', { schema: { response: { 200: Settings } } }, async () => settings.get());
+    scoped.patch('/v1/settings', { schema: { body: SettingsUpdate, response: { 200: Settings } } }, async (req) => {
+      settings.update(req.body as SettingsUpdate);
+      events.emit('settings.changed', {}, { traceId: req.id });
+      return settings.get();
+    });
   });
   app.addHook('onClose', () => engine.stopAll());
 

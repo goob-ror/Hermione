@@ -3,6 +3,7 @@ import { Type, type Static } from '@sinclair/typebox';
 export * from './chat.ts';
 export * from './endpoint.ts';
 export * from './events.ts';
+export * from './settings.ts';
 
 /** Bumped on any breaking change to a schema below. Clients compare it with /health. */
 export const PROTOCOL_VERSION = '0.1.0';

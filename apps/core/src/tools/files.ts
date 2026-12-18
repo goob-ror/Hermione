@@ -33,7 +33,7 @@ async function* walk(dir: string, prefix: string, signal: AbortSignal): AsyncGen
 }
 
 /** Shows part of a long text by lines and says how to get the rest. */
-export function page(text: string, offset = 1, limit = 2000): string {
+export function page(text: string, offset = 1, limit = 2000, maxChars = MAX_CHARS): string {
   const lines = text.split('\n');
   const start = Math.max(1, offset);
   const out: string[] = [];
@@ -41,7 +41,7 @@ export function page(text: string, offset = 1, limit = 2000): string {
   let i = start - 1;
   for (; i < lines.length && out.length < limit; i++) {
     const line = lines[i]!.length > 4000 ? `${lines[i]!.slice(0, 4000)}… [line cut]` : lines[i]!;
-    if (size + line.length > MAX_CHARS && out.length) break;
+    if (size + line.length > maxChars && out.length) break;
     size += line.length + 1;
     out.push(line);
   }
@@ -105,7 +105,7 @@ export const fsRead = tool({
     const at = await ctx.workspace.locate(path);
     return {
       title: `Read ${at.path}`,
-      ...(at.sensitive ? { approval: { reason: 'This file may hold passwords or keys, and its text would be sent to the model.', key: `read:${at.abs}` } } : {}),
+      ...(at.sensitive ? { approval: { reason: 'This file may hold passwords or keys, and its text would be sent to the model.', key: `read:${at.abs}`, risk: 'high' } } : {}),
       async run() {
         const info = await stat(at.abs).catch(() => undefined);
         if (!info) throw new ToolError(`There is no file ${at.path}.${await elsewhere(ctx, at)}`);
@@ -179,7 +179,9 @@ export async function prepareWrite(ctx: ToolContext, at: Located, after: Uint8Ar
       reason: before ? `Changes ${at.path} in ${ctx.workspace.folder}.` : `Adds a new file to ${ctx.workspace.folder}.`,
       preview: opts.preview ?? diff,
       // Files that run or configure things by themselves are asked about every time.
-      key: at.sensitive || /(^|\/)\.(git|github|vscode|husky)\//.test(`${at.path}/`) ? `edit:${at.abs}:${hash(after)}` : 'edit',
+      ...(at.sensitive || /(^|\/)\.(git|github|vscode|husky)\//i.test(`${at.path}/`)
+        ? { key: `edit:${at.abs}:${hash(after)}`, risk: 'high' as const }
+        : { key: 'edit', risk: 'low' as const }),
     },
     async run() {
       await ctx.changes.write(at, after, before && hash(before));

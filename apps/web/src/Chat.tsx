@@ -1,4 +1,4 @@
-import type { Endpoint, FileRef, HermioneEvent, Message, Session, SessionDetail } from '@hermione/protocol';
+import type { Endpoint, FileRef, HermioneEvent, Message, PermissionMode, Session, SessionDetail, Settings } from '@hermione/protocol';
 import { ArrowDown, ArrowRight, ChevronRight, FileText, FolderSearch, MessageCircle, PenLine, Table2 } from 'lucide-react';
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { api } from './api.ts';
@@ -21,6 +21,7 @@ interface ChatProps {
   sessionId: string | undefined;
   sessions: Session[];
   endpoint: Endpoint | undefined;
+  choices: Settings | undefined;
   ready: boolean;
   listen: Listen;
   avatar: AvatarState;
@@ -80,11 +81,12 @@ function avatarFor(detail: SessionDetail | undefined): AvatarState {
   return last.status === 'failed' ? 'concerned' : 'idle';
 }
 
-export function Chat({ sessionId, sessions, endpoint, ready, listen, avatar, onAvatar, onOpenFile, onOpenChanges, onError }: ChatProps) {
+export function Chat({ sessionId, sessions, endpoint, choices, ready, listen, avatar, onAvatar, onOpenFile, onOpenChanges, onError }: ChatProps) {
   const { detail, load } = useSession(sessionId, listen, onError);
   const [draft, setDraft] = useState('');
   const [files, setFiles] = useState<File[]>([]);
   const [folder, setFolder] = useState('');
+  const [mode, setMode] = useState<PermissionMode>();
   const [sending, setSending] = useState(false);
   const [following, setFollowing] = useState(true);
   const [name] = usePreference('name');
@@ -120,7 +122,7 @@ export function Chat({ sessionId, sessions, endpoint, ready, listen, avatar, onA
     let created: string | undefined;
     try {
       const id = sessionId ?? (created = (await api.createSession()).id);
-      if (created && folder) await api.updateSession(id, { folder });
+      if (created && (folder || mode)) await api.updateSession(id, { ...(folder ? { folder } : {}), ...(mode ? { mode } : {}) });
       const sent = await Promise.all(files.map((f) => api.upload(id, f)));
       await api.startTurn(id, { text, ...(sent.length ? { files: sent.map((f) => f.path) } : {}) });
       setDraft('');
@@ -140,6 +142,12 @@ export function Chat({ sessionId, sessions, endpoint, ready, listen, avatar, onA
     await api.updateSession(sessionId, { folder: next });
   };
 
+  const changeMode = (next: PermissionMode) => {
+    if (next === 'off' && !confirm('Turn off asking for this chat?\n\nHermione will change files, run commands and open web addresses by herself. Only steps that look dangerous still ask. Undo does not cover what commands do.')) return;
+    if (!sessionId) return setMode(next);
+    api.updateSession(sessionId, { mode: next }).then(load, (err: Error) => onError(err.message));
+  };
+
   const composer = (
     <Composer
       input={input}
@@ -150,6 +158,10 @@ export function Chat({ sessionId, sessions, endpoint, ready, listen, avatar, onA
       onFiles={setFiles}
       folder={detail?.session.folder ?? folder}
       onFolder={changeFolder}
+      mode={detail?.session.mode ?? mode ?? choices?.newChatMode ?? 'ask'}
+      onMode={changeMode}
+      web={choices?.web ?? false}
+      onWeb={(web) => void api.updateSettings({ web }).catch((err: Error) => onError(err.message))}
       endpoint={endpoint}
       running={running}
       canSend={!sending && canChat && Boolean(draft.trim() || files.length)}
@@ -284,7 +296,7 @@ const MessageRow = memo(function MessageRow({ message: m, sessionId, avatar, onO
   }
   const streaming = m.status === 'streaming';
   // A file saved twice in one turn is one file.
-  const made = [...new Map(m.steps.filter((s) => s.group === 'edit').flatMap((s) => s.files ?? []).map((f) => [f.path, f])).values()].filter(
+  const made = [...new Map(m.steps.filter((s) => s.group === 'edit' || s.group === 'web').flatMap((s) => s.files ?? []).map((f) => [f.path, f])).values()].filter(
     (f) => !m.changes.find((c) => c.path === f.path)?.undone,
   );
   return (

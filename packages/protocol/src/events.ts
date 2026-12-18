@@ -26,6 +26,7 @@ export const SessionChanged = event(
   'session.changed',
   Type.Object({ change: Type.Union([Type.Literal('created'), Type.Literal('updated'), Type.Literal('deleted')]) }),
 );
+export const SettingsChanged = event('settings.changed', Type.Object({}));
 export const TurnStarted = event('turn.started', Type.Object({ turnId: Type.String() }));
 export const TokenDelta = event('token.delta', Type.Object({ turnId: Type.String(), delta: Type.String() }));
 export const ThinkingDelta = event('thinking.delta', Type.Object({ turnId: Type.String(), delta: Type.String() }));
@@ -41,7 +42,7 @@ export const TurnFinished = event(
 export const ErrorEvent = event('error', Type.Object({ message: Type.String(), code: Type.Optional(Type.String()) }));
 
 export const HermioneEvent = Type.Union(
-  [CoreReady, EndpointChanged, SessionChanged, TurnStarted, TokenDelta, ThinkingDelta, StepChanged, TurnFinished, ErrorEvent],
+  [CoreReady, EndpointChanged, SessionChanged, SettingsChanged, TurnStarted, TokenDelta, ThinkingDelta, StepChanged, TurnFinished, ErrorEvent],
   { $id: 'HermioneEvent' },
 );
 export type HermioneEvent = Static<typeof HermioneEvent>;

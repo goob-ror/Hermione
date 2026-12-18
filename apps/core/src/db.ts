@@ -67,6 +67,8 @@ const MIGRATIONS: string[] = [
      preview TEXT,
      decision TEXT NOT NULL
    )`,
+  `ALTER TABLE sessions ADD COLUMN mode TEXT NOT NULL DEFAULT 'ask';
+   CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)`,
 ];
 
 /** Opens the database in `dataDir`, or an in-memory one when `dataDir` is ':memory:'. */

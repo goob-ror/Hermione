@@ -1,4 +1,4 @@
-import type { ChatMessage } from './model.ts';
+import { plain, type ChatMessage } from './model.ts';
 
 /** Used when the endpoint does not report a context window. */
 const DEFAULT_WINDOW = 128_000;
@@ -9,9 +9,15 @@ const FIRST_GUESS = 2.4;
 const OLD_RESULT = 1_500;
 const CUT_RESULT = 400;
 
+/** What a picture costs, in characters; its real size says nothing about its tokens. */
+const PICTURE = 5_000;
+/** Pictures a request carries. Earlier ones have been looked at. */
+const PICTURES = 2;
+
 export function sizeOf(messages: ChatMessage[]): number {
   return messages.reduce((n, m) => {
     if ('native' in m && m.native) return n + JSON.stringify(m.native).length + 16;
+    if ('images' in m && m.images) n += m.images.length * PICTURE;
     return n + m.content.length + ('tool_calls' in m ? JSON.stringify(m.tool_calls ?? '').length : 0) + 16;
   }, 0);
 }
@@ -43,9 +49,10 @@ function shorten(text: string, keep: number): string {
 /** The request for the model: system prompt, earlier exchanges, then the current one. When it
  * does not fit, things go in this order: oldest whole exchanges, older tool results of this
  * turn, then the middle of whatever is longest. */
-export function buildContext(system: string, earlier: ChatMessage[][], current: ChatMessage[], space: number): ChatMessage[] {
+export function buildContext(system: string, earlier: ChatMessage[][], current: ChatMessage[], space: number, canSee = true): ChatMessage[] {
   const past = earlier.map((exchange) => exchange.map((m) => (m.role === 'tool' ? { ...m, content: shorten(m.content, OLD_RESULT) } : m)));
-  let now = current;
+  let pictures = canSee ? PICTURES : 0;
+  let now = current.toReversed().map((m) => (!('images' in m) || pictures-- > 0 ? m : plain(m))).reverse();
   let left = space - system.length - sizeOf(now);
   let from = past.length;
   while (from > 0 && sizeOf(past[from - 1]!) <= left) left -= sizeOf(past[--from]!);

@@ -1,5 +1,6 @@
 import { Type, type Static, type TSchema } from '@sinclair/typebox';
 import { Effort, Thinking } from './endpoint.ts';
+import { PermissionMode } from './settings.ts';
 
 /** A schema without its name, for use in more than one place of the same schema: a name may
  * appear only once there. */
@@ -14,6 +15,7 @@ export const Session = Type.Object(
     title: Type.String(),
     /** The folder Hermione works in for this chat. File tools cannot leave it. */
     folder: Type.String(),
+    mode: PermissionMode,
     createdAt: Type.String(),
     updatedAt: Type.String(),
     /** True while a reply is being written. */
@@ -52,7 +54,7 @@ export const Step = Type.Object(
   {
     id: Type.String(),
     tool: Type.String(),
-    group: Type.Union([Type.Literal('read'), Type.Literal('edit'), Type.Literal('run'), Type.Literal('other')]),
+    group: Type.Union([Type.Literal('read'), Type.Literal('edit'), Type.Literal('run'), Type.Literal('web'), Type.Literal('other')]),
     /** In plain words, e.g. "Edit README.md". */
     title: Type.String(),
     status: Type.Union([Type.Literal('waiting'), Type.Literal('running'), Type.Literal('done'), Type.Literal('failed'), Type.Literal('denied')]),
@@ -124,6 +126,7 @@ export const SessionUpdate = Type.Object(
     title: Type.Optional(Type.String({ minLength: 1, maxLength: 120 })),
     /** A full path to an existing folder. Empty goes back to Hermione's own folder. */
     folder: Type.Optional(Type.String({ maxLength: 1000 })),
+    mode: Type.Optional(PermissionMode),
   },
   { $id: 'SessionUpdate', additionalProperties: false },
 );

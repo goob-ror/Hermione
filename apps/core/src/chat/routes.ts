@@ -5,6 +5,7 @@ import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import { isDocument, readDocument } from '../documents/read.ts';
 import type { EventBus } from '../events.ts';
+import type { SettingsStore } from '../settings.ts';
 import { isText } from '../tools/changes.ts';
 import { checkFolder, defaultFolder, fileRef, ToolError, Workspace } from '../tools/workspace.ts';
 import { refuse, type ChatEngine } from './engine.ts';
@@ -20,11 +21,12 @@ export interface ChatRouteDeps {
   store: ChatStore;
   engine: ChatEngine;
   events: EventBus;
+  settings: SettingsStore;
   dataDir: string;
 }
 
 export async function chatRoutes(app: FastifyInstance, deps: ChatRouteDeps): Promise<void> {
-  const { store, engine, events, dataDir } = deps;
+  const { store, engine, events, settings, dataDir } = deps;
   const view = (s: StoredSession): Session => ({ ...s, folder: s.folder || defaultFolder(dataDir), running: engine.isRunning(s.id) });
   const find = (params: unknown): StoredSession => {
     const session = store.get((params as { id: string }).id);
@@ -53,7 +55,7 @@ export async function chatRoutes(app: FastifyInstance, deps: ChatRouteDeps): Pro
   app.get('/v1/sessions', { schema: { response: { 200: Type.Array(Session) } } }, async () => store.list().map(view));
 
   app.post('/v1/sessions', { schema: { response: { 201: Session } } }, async (req, reply) => {
-    const session = store.create(defaultFolder(dataDir));
+    const session = store.create(defaultFolder(dataDir), settings.get().newChatMode);
     events.emit('session.changed', { change: 'created' }, { sessionId: session.id, traceId: req.id });
     return reply.code(201).send(view(session));
   });
@@ -76,6 +78,7 @@ export async function chatRoutes(app: FastifyInstance, deps: ChatRouteDeps): Pro
       store.setFolder(id, folder);
       engine.forget(id);
     }
+    if (body.mode !== undefined) store.setMode(id, body.mode);
     if (body.title !== undefined) store.rename(id, body.title.trim());
     events.emit('session.changed', { change: 'updated' }, { sessionId: id, traceId: req.id });
     return view(store.get(id)!);

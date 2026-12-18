@@ -20,6 +20,26 @@ const MIGRATIONS: string[] = [
      detect_error TEXT,
      created_at TEXT NOT NULL
    )`,
+  `CREATE TABLE sessions (
+     id TEXT PRIMARY KEY,
+     title TEXT NOT NULL,
+     created_at TEXT NOT NULL,
+     updated_at TEXT NOT NULL
+   );
+   CREATE TABLE messages (
+     id TEXT PRIMARY KEY,
+     session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+     turn_id TEXT NOT NULL,
+     role TEXT NOT NULL,
+     text TEXT NOT NULL,
+     thinking TEXT NOT NULL DEFAULT '',
+     status TEXT NOT NULL,
+     error TEXT,
+     model TEXT,
+     stats TEXT,
+     created_at TEXT NOT NULL
+   );
+   CREATE INDEX messages_by_session ON messages(session_id)`,
 ];
 
 /** Opens the database in `dataDir`, or an in-memory one when `dataDir` is ':memory:'. */

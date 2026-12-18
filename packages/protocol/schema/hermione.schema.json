@@ -648,6 +648,60 @@
               "type": "string"
             },
             "type": {
+              "const": "session.changed",
+              "type": "string"
+            },
+            "data": {
+              "type": "object",
+              "required": [
+                "change"
+              ],
+              "properties": {
+                "change": {
+                  "anyOf": [
+                    {
+                      "const": "created",
+                      "type": "string"
+                    },
+                    {
+                      "const": "updated",
+                      "type": "string"
+                    },
+                    {
+                      "const": "deleted",
+                      "type": "string"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        {
+          "additionalProperties": false,
+          "type": "object",
+          "required": [
+            "seq",
+            "at",
+            "type",
+            "data"
+          ],
+          "properties": {
+            "seq": {
+              "minimum": 1,
+              "type": "integer"
+            },
+            "at": {
+              "description": "ISO time",
+              "type": "string"
+            },
+            "traceId": {
+              "type": "string"
+            },
+            "sessionId": {
+              "type": "string"
+            },
+            "type": {
               "const": "turn.started",
               "type": "string"
             },
@@ -970,6 +1024,113 @@
         }
       ]
     },
+    "Message": {
+      "$id": "Message",
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "id",
+        "turnId",
+        "role",
+        "text",
+        "thinking",
+        "status",
+        "createdAt"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "turnId": {
+          "type": "string"
+        },
+        "role": {
+          "anyOf": [
+            {
+              "const": "user",
+              "type": "string"
+            },
+            {
+              "const": "assistant",
+              "type": "string"
+            }
+          ]
+        },
+        "text": {
+          "type": "string"
+        },
+        "thinking": {
+          "type": "string"
+        },
+        "status": {
+          "anyOf": [
+            {
+              "const": "streaming",
+              "type": "string"
+            },
+            {
+              "const": "done",
+              "type": "string"
+            },
+            {
+              "const": "cancelled",
+              "type": "string"
+            },
+            {
+              "const": "failed",
+              "type": "string"
+            }
+          ]
+        },
+        "error": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "stats": {
+          "$id": "MessageStats",
+          "additionalProperties": false,
+          "type": "object",
+          "required": [
+            "totalMs"
+          ],
+          "properties": {
+            "answerMs": {
+              "type": "integer"
+            },
+            "totalMs": {
+              "type": "integer"
+            },
+            "outTokens": {
+              "type": "integer"
+            }
+          }
+        },
+        "createdAt": {
+          "type": "string"
+        }
+      }
+    },
+    "MessageStats": {
+      "$id": "MessageStats",
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "totalMs"
+      ],
+      "properties": {
+        "answerMs": {
+          "type": "integer"
+        },
+        "totalMs": {
+          "type": "integer"
+        },
+        "outTokens": {
+          "type": "integer"
+        }
+      }
+    },
     "ModelInfo": {
       "$id": "ModelInfo",
       "additionalProperties": false,
@@ -1070,6 +1231,186 @@
         }
       }
     },
+    "Session": {
+      "$id": "Session",
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "id",
+        "title",
+        "createdAt",
+        "updatedAt",
+        "running"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "createdAt": {
+          "type": "string"
+        },
+        "updatedAt": {
+          "type": "string"
+        },
+        "running": {
+          "type": "boolean"
+        }
+      }
+    },
+    "SessionDetail": {
+      "$id": "SessionDetail",
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "session",
+        "messages",
+        "seq"
+      ],
+      "properties": {
+        "session": {
+          "$id": "Session",
+          "additionalProperties": false,
+          "type": "object",
+          "required": [
+            "id",
+            "title",
+            "createdAt",
+            "updatedAt",
+            "running"
+          ],
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "createdAt": {
+              "type": "string"
+            },
+            "updatedAt": {
+              "type": "string"
+            },
+            "running": {
+              "type": "boolean"
+            }
+          }
+        },
+        "messages": {
+          "type": "array",
+          "items": {
+            "$id": "Message",
+            "additionalProperties": false,
+            "type": "object",
+            "required": [
+              "id",
+              "turnId",
+              "role",
+              "text",
+              "thinking",
+              "status",
+              "createdAt"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "turnId": {
+                "type": "string"
+              },
+              "role": {
+                "anyOf": [
+                  {
+                    "const": "user",
+                    "type": "string"
+                  },
+                  {
+                    "const": "assistant",
+                    "type": "string"
+                  }
+                ]
+              },
+              "text": {
+                "type": "string"
+              },
+              "thinking": {
+                "type": "string"
+              },
+              "status": {
+                "anyOf": [
+                  {
+                    "const": "streaming",
+                    "type": "string"
+                  },
+                  {
+                    "const": "done",
+                    "type": "string"
+                  },
+                  {
+                    "const": "cancelled",
+                    "type": "string"
+                  },
+                  {
+                    "const": "failed",
+                    "type": "string"
+                  }
+                ]
+              },
+              "error": {
+                "type": "string"
+              },
+              "model": {
+                "type": "string"
+              },
+              "stats": {
+                "$id": "MessageStats",
+                "additionalProperties": false,
+                "type": "object",
+                "required": [
+                  "totalMs"
+                ],
+                "properties": {
+                  "answerMs": {
+                    "type": "integer"
+                  },
+                  "totalMs": {
+                    "type": "integer"
+                  },
+                  "outTokens": {
+                    "type": "integer"
+                  }
+                }
+              },
+              "createdAt": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "seq": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      }
+    },
+    "SessionUpdate": {
+      "$id": "SessionUpdate",
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "title"
+      ],
+      "properties": {
+        "title": {
+          "minLength": 1,
+          "maxLength": 120,
+          "type": "string"
+        }
+      }
+    },
     "Thinking": {
       "$id": "Thinking",
       "description": "Whether the model should reason before answering.",
@@ -1087,6 +1428,74 @@
           "type": "string"
         }
       ]
+    },
+    "TurnAccepted": {
+      "$id": "TurnAccepted",
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "turnId"
+      ],
+      "properties": {
+        "turnId": {
+          "type": "string"
+        }
+      }
+    },
+    "TurnStart": {
+      "$id": "TurnStart",
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "text"
+      ],
+      "properties": {
+        "text": {
+          "minLength": 1,
+          "maxLength": 200000,
+          "type": "string"
+        },
+        "model": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "thinking": {
+          "$id": "Thinking",
+          "description": "Whether the model should reason before answering.",
+          "anyOf": [
+            {
+              "const": "off",
+              "type": "string"
+            },
+            {
+              "const": "on",
+              "type": "string"
+            },
+            {
+              "const": "auto",
+              "type": "string"
+            }
+          ]
+        },
+        "effort": {
+          "$id": "Effort",
+          "description": "How much reasoning effort to ask for, where the model supports it.",
+          "anyOf": [
+            {
+              "const": "low",
+              "type": "string"
+            },
+            {
+              "const": "medium",
+              "type": "string"
+            },
+            {
+              "const": "high",
+              "type": "string"
+            }
+          ]
+        }
+      }
     }
   }
 }

@@ -7,16 +7,19 @@ export interface EmitMeta {
 
 type Listener = (event: HermioneEvent) => void;
 
-/** Numbered, in-memory event log. Phase 1 moves it into SQLite so it survives restarts;
- * the interface stays the same. */
+/** Numbered, in-memory event log. Messages are saved by the chat store;
+ * events only carry changes to connected clients. */
 export class EventBus {
   private log: HermioneEvent[] = [];
-  private seq = 0;
+  private seq: number;
   private listeners = new Set<Listener>();
   private readonly capacity: number;
 
-  constructor(capacity = 5000) {
+  /** `startSeq` must be higher than any seq an earlier run handed out, so a client that
+   * reconnects after a restart is told to resync instead of silently missing events. */
+  constructor(capacity = 5000, startSeq = 0) {
     this.capacity = capacity;
+    this.seq = startSeq;
   }
 
   get latest(): number {

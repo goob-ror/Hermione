@@ -1,4 +1,4 @@
-import type { ApiError, Endpoint, EndpointCreate, EndpointUpdate, Health, HermioneEvent, ModelOverride } from '@hermione/protocol';
+import type { ApiError, Endpoint, EndpointCreate, EndpointUpdate, Health, HermioneEvent, ModelOverride, Session, SessionDetail, TurnAccepted, TurnStart } from '@hermione/protocol';
 import { WS_PROTOCOL } from '@hermione/protocol';
 
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
@@ -24,6 +24,12 @@ export const api = {
   deleteEndpoint: (id: string) => call<void>('DELETE', `/v1/endpoints/${id}`),
   detect: (id: string) => call<Endpoint>('POST', `/v1/endpoints/${id}/detect`),
   overrideModel: (id: string, body: ModelOverride) => call<Endpoint>('POST', `/v1/endpoints/${id}/model-overrides`, body),
+  listSessions: () => call<Session[]>('GET', '/v1/sessions'),
+  createSession: () => call<Session>('POST', '/v1/sessions'),
+  getSession: (id: string) => call<SessionDetail>('GET', `/v1/sessions/${encodeURIComponent(id)}`),
+  deleteSession: (id: string) => call<void>('DELETE', `/v1/sessions/${id}`),
+  startTurn: (id: string, body: TurnStart) => call<TurnAccepted>('POST', `/v1/sessions/${id}/turns`, body),
+  cancelTurn: (id: string) => call<void>('POST', `/v1/sessions/${id}/cancel`),
 };
 
 /** Opens the event socket and keeps it open, resuming after the last seen seq. */

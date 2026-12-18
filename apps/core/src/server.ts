@@ -3,6 +3,9 @@ import { ClientMessage, PROTOCOL_VERSION, WS_PROTOCOL, WS_TOKEN_PREFIX, type Her
 import { Value } from '@sinclair/typebox/value';
 import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
 import { randomUUID } from 'node:crypto';
+import { ChatEngine } from './chat/engine.ts';
+import { chatRoutes } from './chat/routes.ts';
+import { ChatStore } from './chat/store.ts';
 import type { CoreConfig } from './config.ts';
 import type { Db } from './db.ts';
 import type { DetectOptions } from './endpoints/detect.ts';
@@ -19,6 +22,8 @@ export interface ServerDeps {
   db: Db;
   events?: EventBus;
   detect?: DetectOptions;
+  /** Replaces the network for model calls in tests. */
+  modelFetch?: typeof fetch;
   logger?: boolean;
 }
 
@@ -118,9 +123,16 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
     uptimeSeconds: Math.round((Date.now() - startedAt) / 1000),
   }));
 
+  const endpoints = new EndpointStore(db);
+  const chats = new ChatStore(db);
+  chats.failInterrupted();
+  const engine = new ChatEngine({ store: chats, endpoints, events, ...(deps.modelFetch ? { fetch: deps.modelFetch } : {}) });
+
   await app.register(async (scoped) => {
-    await endpointRoutes(scoped, { store: new EndpointStore(db), events, ...(deps.detect ? { detect: deps.detect } : {}) });
+    await endpointRoutes(scoped, { store: endpoints, events, ...(deps.detect ? { detect: deps.detect } : {}) });
+    await chatRoutes(scoped, { store: chats, engine, events });
   });
+  app.addHook('onClose', () => engine.stopAll());
 
   await app.register(websocket, {
     options: {

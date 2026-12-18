@@ -11,6 +11,9 @@ import type { Db } from './db.ts';
 import type { DetectOptions } from './endpoints/detect.ts';
 import { endpointRoutes } from './endpoints/routes.ts';
 import { EndpointStore } from './endpoints/store.ts';
+import { Connectors } from './extend/connectors.ts';
+import { extendRoutes } from './extend/routes.ts';
+import { Skills } from './extend/skills.ts';
 import { EventBus } from './events.ts';
 import { Secrets, type Keyring } from './secrets.ts';
 import { SettingsStore } from './settings.ts';
@@ -30,6 +33,8 @@ export interface ServerDeps {
   modelFetch?: typeof fetch;
   /** Replaces the network for web searches in tests. */
   webFetch?: typeof fetch;
+  /** Where other programs keep skills. Tests use their own. */
+  skillFolders?: string[];
   logger?: boolean;
 }
 
@@ -137,11 +142,15 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
   const chats = new ChatStore(db);
   chats.failInterrupted();
   const settings = new SettingsStore(db);
+  const connectors = new Connectors(db, secrets);
+  const skills = new Skills(db, config.dataDir, deps.skillFolders);
   const engine = new ChatEngine({
     store: chats,
     endpoints,
     events,
     settings,
+    connectors,
+    skills,
     dataDir: config.dataDir,
     ownPorts: new Set([config.port, ...config.webOrigins.map((o) => Number(new URL(o).port))]),
     ...(deps.modelFetch ? { fetch: deps.modelFetch } : {}),
@@ -151,6 +160,7 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
   await app.register(async (scoped) => {
     await endpointRoutes(scoped, { store: endpoints, secrets, events, ...(deps.detect ? { detect: deps.detect } : {}) });
     await chatRoutes(scoped, { store: chats, engine, events, settings, dataDir: config.dataDir });
+    await extendRoutes(scoped, { connectors, skills, events });
     scoped.get('/v1/key-storage', { schema: { response: { 200: KeyStorage } } }, async () => secrets.status());
     scoped.get('/v1/settings', { schema: { response: { 200: Settings } } }, async () => settings.get());
     scoped.patch('/v1/settings', { schema: { body: SettingsUpdate, response: { 200: Settings } } }, async (req) => {
@@ -159,7 +169,10 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
       return settings.get();
     });
   });
-  app.addHook('onClose', () => engine.stopAll());
+  app.addHook('onClose', async () => {
+    await engine.stopAll();
+    await connectors.close();
+  });
 
   await app.register(websocket, {
     options: {

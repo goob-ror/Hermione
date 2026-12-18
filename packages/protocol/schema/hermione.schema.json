@@ -84,6 +84,85 @@
         }
       ]
     },
+    "Connector": {
+      "$id": "Connector",
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "id",
+        "name",
+        "kind",
+        "target",
+        "enabled",
+        "tools"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "kind": {
+          "anyOf": [
+            {
+              "const": "local",
+              "type": "string"
+            },
+            {
+              "const": "remote",
+              "type": "string"
+            }
+          ]
+        },
+        "target": {
+          "type": "string"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "tools": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "name",
+              "description"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "description": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "error": {
+          "type": "string"
+        }
+      }
+    },
+    "ConnectorAdd": {
+      "$id": "ConnectorAdd",
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "source"
+      ],
+      "properties": {
+        "source": {
+          "minLength": 1,
+          "maxLength": 20000,
+          "type": "string"
+        },
+        "keys": {
+          "maxLength": 20000,
+          "type": "string"
+        }
+      }
+    },
     "Effort": {
       "$id": "Effort",
       "description": "How much reasoning effort to ask for, where the model supports it.",
@@ -1064,6 +1143,10 @@
                           "type": "string"
                         },
                         {
+                          "const": "connector",
+                          "type": "string"
+                        },
+                        {
                           "const": "other",
                           "type": "string"
                         }
@@ -1371,6 +1454,10 @@
                   },
                   {
                     "const": "web",
+                    "type": "string"
+                  },
+                  {
+                    "const": "connector",
                     "type": "string"
                   },
                   {
@@ -1929,6 +2016,10 @@
                           "type": "string"
                         },
                         {
+                          "const": "connector",
+                          "type": "string"
+                        },
+                        {
                           "const": "other",
                           "type": "string"
                         }
@@ -2242,6 +2333,75 @@
       },
       "$id": "SettingsUpdate"
     },
+    "Skill": {
+      "$id": "Skill",
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "id",
+        "name",
+        "description",
+        "from",
+        "folder",
+        "enabled"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "from": {
+          "anyOf": [
+            {
+              "const": "own",
+              "type": "string"
+            },
+            {
+              "const": "found",
+              "type": "string"
+            }
+          ]
+        },
+        "folder": {
+          "type": "string"
+        },
+        "enabled": {
+          "type": "boolean"
+        }
+      }
+    },
+    "SkillAdd": {
+      "$id": "SkillAdd",
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "name",
+        "description",
+        "instructions"
+      ],
+      "properties": {
+        "name": {
+          "minLength": 1,
+          "maxLength": 64,
+          "type": "string"
+        },
+        "description": {
+          "minLength": 1,
+          "maxLength": 500,
+          "type": "string"
+        },
+        "instructions": {
+          "minLength": 1,
+          "maxLength": 100000,
+          "type": "string"
+        }
+      }
+    },
     "Step": {
       "$id": "Step",
       "additionalProperties": false,
@@ -2276,6 +2436,10 @@
             },
             {
               "const": "web",
+              "type": "string"
+            },
+            {
+              "const": "connector",
               "type": "string"
             },
             {
@@ -2390,6 +2554,19 @@
           "type": "string"
         }
       ]
+    },
+    "Toggle": {
+      "$id": "Toggle",
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "enabled"
+      ],
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        }
+      }
     },
     "TurnAccepted": {
       "$id": "TurnAccepted",

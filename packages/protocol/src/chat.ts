@@ -54,7 +54,7 @@ export const Step = Type.Object(
   {
     id: Type.String(),
     tool: Type.String(),
-    group: Type.Union([Type.Literal('read'), Type.Literal('edit'), Type.Literal('run'), Type.Literal('web'), Type.Literal('other')]),
+    group: Type.Union([Type.Literal('read'), Type.Literal('edit'), Type.Literal('run'), Type.Literal('web'), Type.Literal('connector'), Type.Literal('other')]),
     /** In plain words, e.g. "Edit README.md". */
     title: Type.String(),
     status: Type.Union([Type.Literal('waiting'), Type.Literal('running'), Type.Literal('done'), Type.Literal('failed'), Type.Literal('denied')]),

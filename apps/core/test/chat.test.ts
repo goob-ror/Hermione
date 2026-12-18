@@ -52,7 +52,7 @@ describe('chat', () => {
       config,
       token: TOKEN,
       db: openDb(':memory:'),
-      keyring: fakeKeyring(),
+      keyring: fakeKeyring(), skillFolders: [],
       events,
       logger: false,
       modelFetch,
@@ -285,6 +285,34 @@ describe('chat', () => {
     // Found by the search, so it was opened without asking (and then does not exist).
     expect(reply.steps.map((s) => s.status)).toEqual(['done', 'denied', 'failed']);
     expect((await t.call('PATCH', '/v1/settings', { newChatMode: 'off' })).statusCode).toBe(400);
+  });
+
+  it('uses connectors and skills, with the same approvals', async () => {
+    const script = [
+      () => wants(['use_skill', { name: 'tea' }], ['load_tools', { pack: 'fake' }]),
+      () => wants(['fake__add', { a: 1, b: 2 }]),
+      () => wants(['fake__delete_note', { id: '7' }]),
+      () => sse(delta('done')),
+    ];
+    const t = await setup(() => script.shift()!());
+    await t.call('POST', '/v1/connectors', { source: `"${process.execPath}" "${join(import.meta.dirname, 'fake-mcp.mjs')}"` });
+    const skills = (await t.call('POST', '/v1/skills', { name: 'tea', description: 'Making tea', instructions: 'Boil water.' })).json();
+    await t.call('PATCH', `/v1/sessions/${t.id}`, { mode: 'auto' });
+    const { reply, asked } = await sayAndDecide(t, 'go', ['deny']);
+    await t.call('DELETE', `/v1/skills/${skills[0].id}`);
+    // Auto lets her read on this computer, but still asks before deleting.
+    expect(reply.steps.map((s) => [s.tool, s.group, s.status])).toEqual([
+      ['use_skill', 'read', 'done'],
+      ['load_tools', 'other', 'done'],
+      ['fake__add', 'connector', 'done'],
+      ['fake__delete_note', 'connector', 'denied'],
+    ]);
+    expect(asked).toHaveLength(1);
+    const tools = (i: number) => t.calls[i]!.body.tools.map((x: { function: { name: string } }) => x.function.name);
+    expect(tools(0)).toContain('use_skill');
+    expect(tools(0)).not.toContain('fake__add');
+    expect(tools(1)).toContain('fake__add');
+    expect(JSON.stringify(t.calls[1]!.body.messages)).toContain('Boil water.');
   });
 
   it('can be stopped while it waits for a yes, and continues cleanly after', async () => {

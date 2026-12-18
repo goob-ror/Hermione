@@ -1,6 +1,7 @@
 import { Type, type Static } from '@sinclair/typebox';
 
 export * from './chat.ts';
+export * from './connector.ts';
 export * from './endpoint.ts';
 export * from './events.ts';
 export * from './settings.ts';

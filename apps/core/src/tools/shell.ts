@@ -17,6 +17,23 @@ export function cleanEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEn
   return Object.fromEntries(Object.entries(env).filter(([name]) => !SECRET.test(name)));
 }
 
+/** Stops a program and everything it started. */
+export function killTree(pid: number): void {
+  if (process.platform === 'win32') {
+    spawn('taskkill', ['/pid', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true }).on('error', () => undefined);
+    return;
+  }
+  // As a group if it has its own, else alone.
+  for (const id of [-pid, pid]) {
+    try {
+      process.kill(id, 'SIGKILL');
+      return;
+    } catch {
+      // Not a group, or already gone.
+    }
+  }
+}
+
 /** Starts a program and stops it, with everything it started, on abort or timeout. The Rust
  * supervisor takes this over together with the sandbox (phase 2). */
 export function runProcess(file: string, args: string[], opts: { cwd?: string; timeoutMs: number; signal: AbortSignal; keep?: number }): Promise<RunResult> {
@@ -46,16 +63,7 @@ export function runProcess(file: string, args: string[], opts: { cwd?: string; t
     child.stderr.setEncoding('utf8').on('data', take);
 
     const kill = () => {
-      if (!child.pid) return;
-      if (process.platform === 'win32') {
-        spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true }).on('error', () => child.kill());
-      } else {
-        try {
-          process.kill(-child.pid, 'SIGKILL');
-        } catch {
-          child.kill('SIGKILL');
-        }
-      }
+      if (child.pid) killTree(child.pid);
     };
     let timedOut = false;
     const timer = setTimeout(() => {

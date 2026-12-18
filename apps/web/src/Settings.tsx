@@ -2,6 +2,7 @@ import type { Endpoint, EndpointKindInput, Effort, KeyStorage, Settings as Choic
 import { Moon, Plus, Sun } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
 import { api } from './api.ts';
+import { Connectors, Skills } from './Extend.tsx';
 import { usePreference } from './preferences.ts';
 
 const KINDS: Array<{ value: EndpointKindInput; label: string }> = [
@@ -71,6 +72,9 @@ export function Settings({ choices, endpoints, refresh, onError, theme, setTheme
         )}
       </div>
 
+      <Connectors onError={onError} />
+      <Skills onError={onError} />
+
       <div className="settings-block">
         <div className="settings-title">
           <h2>Appearance</h2>
@@ -109,6 +113,7 @@ export function Settings({ choices, endpoints, refresh, onError, theme, setTheme
           <li>Don't ask: can be chosen for one chat at a time, below the message box.</li>
           <li>In every mode she asks before dangerous steps, such as deleting, publishing, or opening files that may hold passwords.</li>
           <li>Web searches go to Exa, a search service. Pages are opened without your sign-ins, and your home network is off limits.</li>
+          <li>Connectors are asked about like commands. Auto goes ahead with reading on this computer, and has the rest checked.</li>
           <li>File changes can be undone from the chat. What commands do cannot.</li>
           <li>Everything the model reads is sent to the provider you connected.</li>
         </ul>

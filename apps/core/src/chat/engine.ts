@@ -3,6 +3,8 @@ import { randomUUID } from 'node:crypto';
 import { stat } from 'node:fs/promises';
 import { guessCapabilities } from '../endpoints/capabilities.ts';
 import type { EndpointStore } from '../endpoints/store.ts';
+import type { Connectors } from '../extend/connectors.ts';
+import { skillTool, type Skills } from '../extend/skills.ts';
 import type { EventBus } from '../events.ts';
 import type { SettingsStore } from '../settings.ts';
 import { definitions, findTool, prepareCall } from '../tools/registry.ts';
@@ -49,6 +51,8 @@ interface LiveTurn {
 /** What lasts as long as the core runs, per session. */
 interface SessionMemory {
   packs: Set<Pack>;
+  /** Connector tools the model asked for. */
+  loaded: Set<string>;
   allowed: Set<string>;
   /** Exact steps the safety check let through. Unlike `allowed`, these cover nothing else. */
   judged: Set<string>;
@@ -80,6 +84,8 @@ export interface ChatEngineDeps {
   endpoints: EndpointStore;
   events: EventBus;
   settings: SettingsStore;
+  connectors: Connectors;
+  skills: Skills;
   dataDir: string;
   /** Ports of Hermione's own service and page, which web tools must not open. */
   ownPorts: ReadonlySet<number>;
@@ -202,7 +208,7 @@ export class ChatEngine {
     if (!m) {
       const links = new KnownLinks();
       const { ownPorts, webFetch } = this.deps;
-      m = { packs: new Set(), allowed: new Set(), judged: new Set(), seen: new Map(), web: { links, pages: new Map(), ownPorts, ...(webFetch ? { fetch: webFetch } : {}) } };
+      m = { packs: new Set(), loaded: new Set(), allowed: new Set(), judged: new Set(), seen: new Map(), web: { links, pages: new Map(), ownPorts, ...(webFetch ? { fetch: webFetch } : {}) } };
       this.memory.set(sessionId, m);
       // After a restart, what the user and the web said earlier still counts.
       const webCalls = new Set(earlier.flat().flatMap((e) => ('tool_calls' in e ? (e.tool_calls ?? []) : [])).filter((c) => findTool(c.function.name)?.pack === 'web').map((c) => c.id));
@@ -228,18 +234,31 @@ export class ChatEngine {
     const signal = turn.abort.signal;
     const started = performance.now();
     const memory = this.remember(turn.sessionId);
+    const { connectors, skills } = this.deps;
+    // Looked up once, like the prompt below. A connector that is switched off stops at once.
+    const skillsOn = await skills.enabled().catch(() => []);
+    const useSkill = skillsOn.length ? skillTool(skillsOn) : undefined;
+    const connectorLines = connectors.packs();
     const ctx: ToolContext = {
       workspace,
       changes: store.newChanges(turn.turnId),
       seen: memory.seen,
       signal,
       loadPack: (pack) => memory.packs.add(pack),
+      more: {
+        find: (name) => (name === useSkill?.name ? useSkill : connectors.find(name)),
+        load: (pack, only) => {
+          const { load, text } = connectors.choose(pack, only);
+          for (const name of load) memory.loaded.add(name);
+          return text;
+        },
+      },
       canSee: () => canSee(),
       web: memory.web,
     };
     // Fixed for the turn, so the start of every request stays the same and can be cached.
     const web = this.deps.settings.get().web;
-    const system = systemPrompt(workspace.folder, web);
+    const system = systemPrompt(workspace.folder, web, skillsOn.length > 0);
     const pending: Split = { text: '', thinking: '' };
     let model = firstModel;
     let servedModel = model;
@@ -270,7 +289,8 @@ export class ChatEngine {
 
     /** One request to the model, shown as it arrives. */
     const ask = async (withTools: boolean): Promise<Round> => {
-      const tools = withTools ? definitions(new Set([...memory.packs, ...(web ? (['web'] as const) : [])])) : [];
+      const extra = [...(useSkill ? [useSkill] : []), ...[...memory.loaded].flatMap((name) => connectors.find(name) ?? [])];
+      const tools = withTools ? definitions(new Set([...memory.packs, ...(web ? (['web'] as const) : [])]), { connectors: connectorLines, tools: extra }) : [];
       const toolChars = JSON.stringify(tools).length;
       const window = endpoint.models.find((m) => m.id === model)?.contextWindow;
       const messages = buildContext(system, earlier, [question, ...turn.transcript], room(window, this.ratio.get(model), toolChars) * shrink, canSee());
@@ -400,7 +420,7 @@ export class ChatEngine {
   private async runCalls(turn: LiveTurn, calls: ToolCall[], ctx: ToolContext, memory: SessionMemory, decider: Decider): Promise<void> {
     for (let i = 0; i < calls.length; ) {
       const batch = [calls[i++]!];
-      const reads = (c: ToolCall) => ['read', 'web'].includes(findTool(c.function.name)?.group ?? '');
+      const reads = (c: ToolCall) => ['read', 'web'].includes((findTool(c.function.name) ?? ctx.more?.find(c.function.name))?.group ?? '');
       while (reads(batch[0]!) && i < calls.length && batch.length < PARALLEL && reads(calls[i]!)) batch.push(calls[i++]!);
       const results = await Promise.all(batch.map((c) => this.runCall(turn, c, ctx, memory, decider)));
       ctx.signal.throwIfAborted();
@@ -412,7 +432,7 @@ export class ChatEngine {
   private async runCall(turn: LiveTurn, call: ToolCall, ctx: ToolContext, memory: SessionMemory, decider: Decider): Promise<{ text: string; images?: string[] }> {
     const { name, arguments: args } = call.function;
     const { store } = this.deps;
-    let step: Step = { id: call.id, tool: name, group: findTool(name)?.group ?? 'other', title: `Use ${name || 'a tool'}`, status: 'running' };
+    let step: Step = { id: call.id, tool: name, group: (findTool(name) ?? ctx.more?.find(name))?.group ?? 'other', title: `Use ${name || 'a tool'}`, status: 'running' };
     let started = performance.now();
     const ms = () => Math.round(performance.now() - started);
     try {

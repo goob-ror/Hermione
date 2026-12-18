@@ -4,7 +4,14 @@ import type { Changes } from './changes.ts';
 import type { KnownLinks } from '../web/links.ts';
 import type { Workspace } from './workspace.ts';
 
-export type Pack = 'core' | 'documents' | 'web';
+export type Pack = 'core' | 'documents' | 'web' | 'connector';
+
+/** Tools that depend on what the user set up: connectors and skills. */
+export interface MoreTools {
+  find: (name: string) => Tool | undefined;
+  /** Makes tools of a connector available. Returns what the model is told. */
+  load: (pack: string, only?: string[]) => string;
+}
 
 export interface ToolContext {
   workspace: Workspace;
@@ -13,6 +20,7 @@ export interface ToolContext {
   seen: Map<string, string>;
   signal: AbortSignal;
   loadPack: (pack: Pack) => void;
+  more?: MoreTools;
   /** Whether the model in use can look at pictures. */
   canSee: () => boolean;
   web: WebContext;
@@ -61,6 +69,8 @@ export interface Tool<S extends TSchema = TSchema> {
   /** Short: every word is sent with every request. */
   description: string;
   parameters: S;
+  /** The arguments are for somebody else to check. */
+  unchecked?: boolean;
   /** Must not change anything: this happens before the user is asked. */
   prepare: (args: Static<S>, ctx: ToolContext) => Promise<PreparedCall>;
 }

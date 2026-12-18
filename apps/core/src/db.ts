@@ -72,6 +72,15 @@ const MIGRATIONS: string[] = [
   `CREATE TABLE secrets (name TEXT PRIMARY KEY, value TEXT NOT NULL, sealed INTEGER NOT NULL DEFAULT 0);
    INSERT INTO secrets (name, value) SELECT 'endpoint:' || id, api_key FROM endpoints WHERE api_key <> '';
    ALTER TABLE endpoints DROP COLUMN api_key`,
+  `CREATE TABLE connectors (
+     id TEXT PRIMARY KEY,
+     name TEXT NOT NULL UNIQUE,
+     kind TEXT NOT NULL,
+     target TEXT NOT NULL,
+     enabled INTEGER NOT NULL,
+     tools TEXT NOT NULL,
+     created_at TEXT NOT NULL
+   )`,
 ];
 
 /** Opens the database in `dataDir`, or an in-memory one when `dataDir` is ':memory:'. */

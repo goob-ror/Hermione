@@ -1,4 +1,4 @@
-import type { ApiError, Endpoint, EndpointCreate, EndpointUpdate, HermioneEvent, KeyStorage, ApprovalDecision, FileDiff, FileRef, FileText, Session, SessionDetail, SessionUpdate, Settings, SettingsUpdate, TurnAccepted, TurnStart, UndoResult } from '@hermione/protocol';
+import type { ApiError, Connector, ConnectorAdd, Skill, SkillAdd, Endpoint, EndpointCreate, EndpointUpdate, HermioneEvent, KeyStorage, ApprovalDecision, FileDiff, FileRef, FileText, Session, SessionDetail, SessionUpdate, Settings, SettingsUpdate, TurnAccepted, TurnStart, UndoResult } from '@hermione/protocol';
 import { WS_PROTOCOL } from '@hermione/protocol';
 
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
@@ -28,6 +28,15 @@ export const api = {
   keyStorage: () => call<KeyStorage>('GET', '/v1/key-storage'),
   getSettings: () => call<Settings>('GET', '/v1/settings'),
   updateSettings: (body: SettingsUpdate) => call<Settings>('PATCH', '/v1/settings', body),
+  connectors: () => call<Connector[]>('GET', '/v1/connectors'),
+  addConnector: (body: ConnectorAdd) => call<Connector[]>('POST', '/v1/connectors', body),
+  toggleConnector: (id: string, enabled: boolean) => call<Connector[]>('PATCH', `/v1/connectors/${id}`, { enabled }),
+  refreshConnector: (id: string) => call<Connector[]>('POST', `/v1/connectors/${id}/refresh`),
+  deleteConnector: (id: string) => call<Connector[]>('DELETE', `/v1/connectors/${id}`),
+  skills: () => call<Skill[]>('GET', '/v1/skills'),
+  addSkill: (body: SkillAdd) => call<Skill[]>('POST', '/v1/skills', body),
+  toggleSkill: (id: string, enabled: boolean) => call<Skill[]>('PATCH', `/v1/skills/${id}`, { enabled }),
+  deleteSkill: (id: string) => call<Skill[]>('DELETE', `/v1/skills/${id}`),
   listSessions: () => call<Session[]>('GET', '/v1/sessions'),
   createSession: () => call<Session>('POST', '/v1/sessions'),
   getSession: (id: string) => call<SessionDetail>('GET', `/v1/sessions/${encodeURIComponent(id)}`),

@@ -20,12 +20,16 @@ Phase 1 (core and chat), in progress. What works today:
   can look at. Searches go to Exa's public service. Captures need Chrome or Edge.
 - Permission modes per chat: Ask first, Auto (rules, then a check by the model, then you) and
   Don't ask. Dangerous steps ask in every mode.
+- Connectors (MCP): local programs and web services, added from an address, a command or the JSON in
+  a server's instructions. Their tools are loaded only when needed. No browser sign-in (OAuth) yet.
+- Skills: folders with a `SKILL.md`. Hermione's own live in `skills/` in the data folder; those in
+  `~/.claude/skills` and `~/.agents/skills` are found too, and stay off until switched on.
 - API keys are encrypted in the database, with a master key kept in Windows Credential Manager or
   the Linux keyring (Secret Service).
 - `apps/web`: chat, approvals, document and changes panel, attachments, providers, themes.
 - `native/supervisor`: skeleton only; nothing uses it yet.
 
-Not there yet: MCP and skills,
+Not there yet: signing in to connectors,
 reading scanned documents, coding features beyond the basic tools, voice, the Live2D avatar.
 
 ## Layout

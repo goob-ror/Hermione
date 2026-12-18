@@ -43,7 +43,7 @@ export function fakeFetch(routes: Record<string, FakeRoute>): typeof fetch & { c
 export async function makeApp(routes: Record<string, FakeRoute> = {}): Promise<{ app: FastifyInstance; events: EventBus; fetch: ReturnType<typeof fakeFetch> }> {
   const events = new EventBus();
   const fetch = fakeFetch(routes);
-  const app = await buildServer({ config, token: TOKEN, db: openDb(':memory:'), keyring: fakeKeyring(), events, detect: { fetch }, logger: false });
+  const app = await buildServer({ config, token: TOKEN, db: openDb(':memory:'), keyring: fakeKeyring(), skillFolders: [], events, detect: { fetch }, logger: false });
   await app.ready();
   return { app, events, fetch };
 }

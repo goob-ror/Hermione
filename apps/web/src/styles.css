@@ -1,0 +1,37 @@
+:root {
+  color-scheme: light dark;
+  font-family: system-ui, sans-serif;
+  line-height: 1.45;
+  --line: color-mix(in srgb, currentColor 18%, transparent);
+  --muted: color-mix(in srgb, currentColor 62%, transparent);
+  --accent: #3b6fd8;
+  --bad: #c0392b;
+}
+body { margin: 0; }
+main { max-width: 860px; margin: 0 auto; padding: 24px; }
+header { display: flex; align-items: center; justify-content: space-between; }
+h1 { margin: 0; font-size: 22px; }
+h2 { font-size: 17px; margin: 28px 0 4px; }
+.hint { color: var(--muted); font-size: 13px; margin: 2px 0; }
+.error { color: var(--bad); font-size: 14px; }
+.card { border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; margin: 12px 0; display: grid; gap: 10px; }
+.row { display: flex; gap: 10px; align-items: end; flex-wrap: wrap; }
+.row.between { justify-content: space-between; align-items: start; }
+.grow { flex: 1; min-width: 220px; }
+label { display: grid; gap: 4px; font-size: 13px; }
+input, select { font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: inherit; }
+select option { color: CanvasText; background: Canvas; }
+button { font: inherit; padding: 6px 12px; border-radius: 6px; border: 1px solid var(--line); background: transparent; color: inherit; cursor: pointer; }
+button[type='submit'] { background: var(--accent); color: white; border-color: var(--accent); }
+button.danger { color: var(--bad); }
+button:disabled { opacity: 0.6; cursor: default; }
+.badge { font-size: 11px; border: 1px solid var(--accent); color: var(--accent); border-radius: 999px; padding: 1px 7px; margin-left: 6px; }
+.dot { font-size: 13px; color: var(--muted); }
+.dot::before { content: ''; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--bad); margin-right: 6px; }
+.dot.on::before { background: #2e9e5b; }
+.title { margin-top: 28px; align-items: center; }
+.title h2 { margin: 0; }
+.error, .card p { margin: 2px 0; }
+.edit { display: grid; gap: 10px; border-top: 1px solid var(--line); padding-top: 10px; }
+select { max-width: 100%; }
+summary { cursor: pointer; font-size: 13px; color: var(--muted); margin-bottom: 8px; }

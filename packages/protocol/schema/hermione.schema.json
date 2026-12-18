@@ -1,0 +1,1092 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://hermione.local/protocol/0.1.0",
+  "title": "Hermione protocol",
+  "$defs": {
+    "ApiError": {
+      "$id": "ApiError",
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "error",
+        "message"
+      ],
+      "properties": {
+        "error": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "traceId": {
+          "type": "string"
+        }
+      }
+    },
+    "ClientMessage": {
+      "$id": "ClientMessage",
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "type": "object",
+          "required": [
+            "type"
+          ],
+          "properties": {
+            "type": {
+              "const": "subscribe",
+              "type": "string"
+            },
+            "after": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        },
+        {
+          "additionalProperties": false,
+          "type": "object",
+          "required": [
+            "type"
+          ],
+          "properties": {
+            "type": {
+              "const": "ping",
+              "type": "string"
+            }
+          }
+        }
+      ]
+    },
+    "Effort": {
+      "$id": "Effort",
+      "description": "How much reasoning effort to ask for, where the model supports it.",
+      "anyOf": [
+        {
+          "const": "low",
+          "type": "string"
+        },
+        {
+          "const": "medium",
+          "type": "string"
+        },
+        {
+          "const": "high",
+          "type": "string"
+        }
+      ]
+    },
+    "Endpoint": {
+      "$id": "Endpoint",
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "id",
+        "name",
+        "kind",
+        "baseUrl",
+        "hasKey",
+        "isDefault",
+        "defaults",
+        "models"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "kind": {
+          "$id": "EndpointKind",
+          "anyOf": [
+            {
+              "const": "openai",
+              "type": "string"
+            },
+            {
+              "const": "anthropic",
+              "type": "string"
+            },
+            {
+              "const": "ollama",
+              "type": "string"
+            }
+          ]
+        },
+        "baseUrl": {
+          "type": "string"
+        },
+        "hasKey": {
+          "type": "boolean"
+        },
+        "isDefault": {
+          "type": "boolean"
+        },
+        "defaults": {
+          "$id": "EndpointDefaults",
+          "additionalProperties": false,
+          "type": "object",
+          "required": [
+            "thinking",
+            "effort"
+          ],
+          "properties": {
+            "model": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "thinking": {
+              "$id": "Thinking",
+              "description": "Whether the model should reason before answering.",
+              "anyOf": [
+                {
+                  "const": "off",
+                  "type": "string"
+                },
+                {
+                  "const": "on",
+                  "type": "string"
+                },
+                {
+                  "const": "auto",
+                  "type": "string"
+                }
+              ]
+            },
+            "effort": {
+              "$id": "Effort",
+              "description": "How much reasoning effort to ask for, where the model supports it.",
+              "anyOf": [
+                {
+                  "const": "low",
+                  "type": "string"
+                },
+                {
+                  "const": "medium",
+                  "type": "string"
+                },
+                {
+                  "const": "high",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        "models": {
+          "type": "array",
+          "items": {
+            "$id": "ModelInfo",
+            "additionalProperties": false,
+            "type": "object",
+            "required": [
+              "id",
+              "supportsThinking",
+              "supportsEffort"
+            ],
+            "properties": {
+              "id": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "label": {
+                "type": "string"
+              },
+              "contextWindow": {
+                "minimum": 1,
+                "type": "integer"
+              },
+              "supportsThinking": {
+                "type": "boolean"
+              },
+              "supportsEffort": {
+                "type": "boolean"
+              },
+              "supportsVision": {
+                "type": "boolean"
+              },
+              "overridden": {
+                "type": "boolean"
+              }
+            }
+          }
+        },
+        "detectedAt": {
+          "description": "ISO time of the last successful detection.",
+          "type": "string"
+        },
+        "detectError": {
+          "type": "string"
+        }
+      }
+    },
+    "EndpointCreate": {
+      "$id": "EndpointCreate",
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "name",
+        "baseUrl"
+      ],
+      "properties": {
+        "name": {
+          "minLength": 1,
+          "maxLength": 80,
+          "type": "string"
+        },
+        "baseUrl": {
+          "minLength": 1,
+          "maxLength": 500,
+          "type": "string"
+        },
+        "kind": {
+          "$id": "EndpointKindInput",
+          "anyOf": [
+            {
+              "$id": "EndpointKind",
+              "anyOf": [
+                {
+                  "const": "openai",
+                  "type": "string"
+                },
+                {
+                  "const": "anthropic",
+                  "type": "string"
+                },
+                {
+                  "const": "ollama",
+                  "type": "string"
+                }
+              ]
+            },
+            {
+              "const": "auto",
+              "type": "string"
+            }
+          ]
+        },
+        "apiKey": {
+          "maxLength": 4000,
+          "type": "string"
+        },
+        "defaults": {
+          "additionalProperties": false,
+          "type": "object",
+          "properties": {
+            "model": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "thinking": {
+              "$id": "Thinking",
+              "description": "Whether the model should reason before answering.",
+              "anyOf": [
+                {
+                  "const": "off",
+                  "type": "string"
+                },
+                {
+                  "const": "on",
+                  "type": "string"
+                },
+                {
+                  "const": "auto",
+                  "type": "string"
+                }
+              ]
+            },
+            "effort": {
+              "$id": "Effort",
+              "description": "How much reasoning effort to ask for, where the model supports it.",
+              "anyOf": [
+                {
+                  "const": "low",
+                  "type": "string"
+                },
+                {
+                  "const": "medium",
+                  "type": "string"
+                },
+                {
+                  "const": "high",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        "isDefault": {
+          "type": "boolean"
+        }
+      }
+    },
+    "EndpointDefaults": {
+      "$id": "EndpointDefaults",
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "thinking",
+        "effort"
+      ],
+      "properties": {
+        "model": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "thinking": {
+          "$id": "Thinking",
+          "description": "Whether the model should reason before answering.",
+          "anyOf": [
+            {
+              "const": "off",
+              "type": "string"
+            },
+            {
+              "const": "on",
+              "type": "string"
+            },
+            {
+              "const": "auto",
+              "type": "string"
+            }
+          ]
+        },
+        "effort": {
+          "$id": "Effort",
+          "description": "How much reasoning effort to ask for, where the model supports it.",
+          "anyOf": [
+            {
+              "const": "low",
+              "type": "string"
+            },
+            {
+              "const": "medium",
+              "type": "string"
+            },
+            {
+              "const": "high",
+              "type": "string"
+            }
+          ]
+        }
+      }
+    },
+    "EndpointKind": {
+      "$id": "EndpointKind",
+      "anyOf": [
+        {
+          "const": "openai",
+          "type": "string"
+        },
+        {
+          "const": "anthropic",
+          "type": "string"
+        },
+        {
+          "const": "ollama",
+          "type": "string"
+        }
+      ]
+    },
+    "EndpointKindInput": {
+      "$id": "EndpointKindInput",
+      "anyOf": [
+        {
+          "$id": "EndpointKind",
+          "anyOf": [
+            {
+              "const": "openai",
+              "type": "string"
+            },
+            {
+              "const": "anthropic",
+              "type": "string"
+            },
+            {
+              "const": "ollama",
+              "type": "string"
+            }
+          ]
+        },
+        {
+          "const": "auto",
+          "type": "string"
+        }
+      ]
+    },
+    "EndpointUpdate": {
+      "$id": "EndpointUpdate",
+      "additionalProperties": false,
+      "type": "object",
+      "properties": {
+        "name": {
+          "minLength": 1,
+          "maxLength": 80,
+          "type": "string"
+        },
+        "baseUrl": {
+          "minLength": 1,
+          "maxLength": 500,
+          "type": "string"
+        },
+        "apiKey": {
+          "anyOf": [
+            {
+              "maxLength": 4000,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "defaults": {
+          "additionalProperties": false,
+          "type": "object",
+          "properties": {
+            "model": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "thinking": {
+              "$id": "Thinking",
+              "description": "Whether the model should reason before answering.",
+              "anyOf": [
+                {
+                  "const": "off",
+                  "type": "string"
+                },
+                {
+                  "const": "on",
+                  "type": "string"
+                },
+                {
+                  "const": "auto",
+                  "type": "string"
+                }
+              ]
+            },
+            "effort": {
+              "$id": "Effort",
+              "description": "How much reasoning effort to ask for, where the model supports it.",
+              "anyOf": [
+                {
+                  "const": "low",
+                  "type": "string"
+                },
+                {
+                  "const": "medium",
+                  "type": "string"
+                },
+                {
+                  "const": "high",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        "isDefault": {
+          "type": "boolean"
+        }
+      }
+    },
+    "Health": {
+      "$id": "Health",
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "ok",
+        "version",
+        "protocol",
+        "uptimeSeconds"
+      ],
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "version": {
+          "type": "string"
+        },
+        "protocol": {
+          "type": "string"
+        },
+        "uptimeSeconds": {
+          "type": "number"
+        }
+      }
+    },
+    "HermioneEvent": {
+      "$id": "HermioneEvent",
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "type": "object",
+          "required": [
+            "seq",
+            "at",
+            "type",
+            "data"
+          ],
+          "properties": {
+            "seq": {
+              "minimum": 1,
+              "type": "integer"
+            },
+            "at": {
+              "description": "ISO time",
+              "type": "string"
+            },
+            "traceId": {
+              "type": "string"
+            },
+            "sessionId": {
+              "type": "string"
+            },
+            "type": {
+              "const": "core.ready",
+              "type": "string"
+            },
+            "data": {
+              "type": "object",
+              "required": [
+                "version"
+              ],
+              "properties": {
+                "version": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        {
+          "additionalProperties": false,
+          "type": "object",
+          "required": [
+            "seq",
+            "at",
+            "type",
+            "data"
+          ],
+          "properties": {
+            "seq": {
+              "minimum": 1,
+              "type": "integer"
+            },
+            "at": {
+              "description": "ISO time",
+              "type": "string"
+            },
+            "traceId": {
+              "type": "string"
+            },
+            "sessionId": {
+              "type": "string"
+            },
+            "type": {
+              "const": "endpoint.changed",
+              "type": "string"
+            },
+            "data": {
+              "type": "object",
+              "required": [
+                "id",
+                "change"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "change": {
+                  "anyOf": [
+                    {
+                      "const": "created",
+                      "type": "string"
+                    },
+                    {
+                      "const": "updated",
+                      "type": "string"
+                    },
+                    {
+                      "const": "deleted",
+                      "type": "string"
+                    },
+                    {
+                      "const": "detected",
+                      "type": "string"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        {
+          "additionalProperties": false,
+          "type": "object",
+          "required": [
+            "seq",
+            "at",
+            "type",
+            "data"
+          ],
+          "properties": {
+            "seq": {
+              "minimum": 1,
+              "type": "integer"
+            },
+            "at": {
+              "description": "ISO time",
+              "type": "string"
+            },
+            "traceId": {
+              "type": "string"
+            },
+            "sessionId": {
+              "type": "string"
+            },
+            "type": {
+              "const": "turn.started",
+              "type": "string"
+            },
+            "data": {
+              "type": "object",
+              "required": [
+                "turnId"
+              ],
+              "properties": {
+                "turnId": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        {
+          "additionalProperties": false,
+          "type": "object",
+          "required": [
+            "seq",
+            "at",
+            "type",
+            "data"
+          ],
+          "properties": {
+            "seq": {
+              "minimum": 1,
+              "type": "integer"
+            },
+            "at": {
+              "description": "ISO time",
+              "type": "string"
+            },
+            "traceId": {
+              "type": "string"
+            },
+            "sessionId": {
+              "type": "string"
+            },
+            "type": {
+              "const": "token.delta",
+              "type": "string"
+            },
+            "data": {
+              "type": "object",
+              "required": [
+                "turnId",
+                "delta"
+              ],
+              "properties": {
+                "turnId": {
+                  "type": "string"
+                },
+                "delta": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        {
+          "additionalProperties": false,
+          "type": "object",
+          "required": [
+            "seq",
+            "at",
+            "type",
+            "data"
+          ],
+          "properties": {
+            "seq": {
+              "minimum": 1,
+              "type": "integer"
+            },
+            "at": {
+              "description": "ISO time",
+              "type": "string"
+            },
+            "traceId": {
+              "type": "string"
+            },
+            "sessionId": {
+              "type": "string"
+            },
+            "type": {
+              "const": "thinking.delta",
+              "type": "string"
+            },
+            "data": {
+              "type": "object",
+              "required": [
+                "turnId",
+                "delta"
+              ],
+              "properties": {
+                "turnId": {
+                  "type": "string"
+                },
+                "delta": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        {
+          "additionalProperties": false,
+          "type": "object",
+          "required": [
+            "seq",
+            "at",
+            "type",
+            "data"
+          ],
+          "properties": {
+            "seq": {
+              "minimum": 1,
+              "type": "integer"
+            },
+            "at": {
+              "description": "ISO time",
+              "type": "string"
+            },
+            "traceId": {
+              "type": "string"
+            },
+            "sessionId": {
+              "type": "string"
+            },
+            "type": {
+              "const": "tool.started",
+              "type": "string"
+            },
+            "data": {
+              "type": "object",
+              "required": [
+                "turnId",
+                "callId",
+                "tool",
+                "input"
+              ],
+              "properties": {
+                "turnId": {
+                  "type": "string"
+                },
+                "callId": {
+                  "type": "string"
+                },
+                "tool": {
+                  "type": "string"
+                },
+                "input": {}
+              }
+            }
+          }
+        },
+        {
+          "additionalProperties": false,
+          "type": "object",
+          "required": [
+            "seq",
+            "at",
+            "type",
+            "data"
+          ],
+          "properties": {
+            "seq": {
+              "minimum": 1,
+              "type": "integer"
+            },
+            "at": {
+              "description": "ISO time",
+              "type": "string"
+            },
+            "traceId": {
+              "type": "string"
+            },
+            "sessionId": {
+              "type": "string"
+            },
+            "type": {
+              "const": "tool.finished",
+              "type": "string"
+            },
+            "data": {
+              "type": "object",
+              "required": [
+                "turnId",
+                "callId",
+                "ok",
+                "summary"
+              ],
+              "properties": {
+                "turnId": {
+                  "type": "string"
+                },
+                "callId": {
+                  "type": "string"
+                },
+                "ok": {
+                  "type": "boolean"
+                },
+                "summary": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        {
+          "additionalProperties": false,
+          "type": "object",
+          "required": [
+            "seq",
+            "at",
+            "type",
+            "data"
+          ],
+          "properties": {
+            "seq": {
+              "minimum": 1,
+              "type": "integer"
+            },
+            "at": {
+              "description": "ISO time",
+              "type": "string"
+            },
+            "traceId": {
+              "type": "string"
+            },
+            "sessionId": {
+              "type": "string"
+            },
+            "type": {
+              "const": "turn.finished",
+              "type": "string"
+            },
+            "data": {
+              "type": "object",
+              "required": [
+                "turnId",
+                "outcome"
+              ],
+              "properties": {
+                "turnId": {
+                  "type": "string"
+                },
+                "outcome": {
+                  "anyOf": [
+                    {
+                      "const": "verified",
+                      "type": "string"
+                    },
+                    {
+                      "const": "not_verified",
+                      "type": "string"
+                    },
+                    {
+                      "const": "plain",
+                      "type": "string"
+                    },
+                    {
+                      "const": "cancelled",
+                      "type": "string"
+                    },
+                    {
+                      "const": "failed",
+                      "type": "string"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        {
+          "additionalProperties": false,
+          "type": "object",
+          "required": [
+            "seq",
+            "at",
+            "type",
+            "data"
+          ],
+          "properties": {
+            "seq": {
+              "minimum": 1,
+              "type": "integer"
+            },
+            "at": {
+              "description": "ISO time",
+              "type": "string"
+            },
+            "traceId": {
+              "type": "string"
+            },
+            "sessionId": {
+              "type": "string"
+            },
+            "type": {
+              "const": "error",
+              "type": "string"
+            },
+            "data": {
+              "type": "object",
+              "required": [
+                "message"
+              ],
+              "properties": {
+                "message": {
+                  "type": "string"
+                },
+                "code": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "ModelInfo": {
+      "$id": "ModelInfo",
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "id",
+        "supportsThinking",
+        "supportsEffort"
+      ],
+      "properties": {
+        "id": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "contextWindow": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "supportsThinking": {
+          "type": "boolean"
+        },
+        "supportsEffort": {
+          "type": "boolean"
+        },
+        "supportsVision": {
+          "type": "boolean"
+        },
+        "overridden": {
+          "type": "boolean"
+        }
+      }
+    },
+    "ModelOverride": {
+      "$id": "ModelOverride",
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "modelId"
+      ],
+      "properties": {
+        "modelId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "supportsThinking": {
+          "type": "boolean"
+        },
+        "supportsEffort": {
+          "type": "boolean"
+        },
+        "supportsVision": {
+          "type": "boolean"
+        },
+        "contextWindow": {
+          "minimum": 1,
+          "type": "integer"
+        }
+      }
+    },
+    "Pong": {
+      "$id": "Pong",
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "type"
+      ],
+      "properties": {
+        "type": {
+          "const": "pong",
+          "type": "string"
+        }
+      }
+    },
+    "ResyncNeeded": {
+      "$id": "ResyncNeeded",
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "type",
+        "oldest",
+        "latest"
+      ],
+      "properties": {
+        "type": {
+          "const": "resync",
+          "type": "string"
+        },
+        "oldest": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "latest": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      }
+    },
+    "Thinking": {
+      "$id": "Thinking",
+      "description": "Whether the model should reason before answering.",
+      "anyOf": [
+        {
+          "const": "off",
+          "type": "string"
+        },
+        {
+          "const": "on",
+          "type": "string"
+        },
+        {
+          "const": "auto",
+          "type": "string"
+        }
+      ]
+    }
+  }
+}

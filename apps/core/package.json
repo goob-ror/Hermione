@@ -1,0 +1,22 @@
+{
+  "name": "@hermione/core",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Hermione's core service: API, events, providers; later the agent and tools.",
+  "scripts": {
+    "dev": "node --watch --env-file-if-exists=.env src/main.ts",
+    "start": "node src/main.ts",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@fastify/websocket": "^11.3.8",
+    "@hermione/protocol": "*",
+    "@sinclair/typebox": "^0.34.52",
+    "fastify": "^5.12.10"
+  },
+  "devDependencies": {
+    "@types/ws": "^8.18.1"
+  }
+}

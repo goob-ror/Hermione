@@ -1,0 +1,58 @@
+# Hermione v2
+
+A local AI agent that runs on your own machine: chat with any model endpoint, code with a verified
+agent, read and write documents, talk by voice, and see a Live2D avatar react while she works.
+
+This repository is a rewrite of Hermione-withAvatar (v1). v1 stays in daily use until the phase 3
+gate in [docs/ROADMAP.md](docs/ROADMAP.md) passes.
+
+## Status
+
+Phase 0 (foundations). What works today:
+
+- `apps/core`: Fastify service on 127.0.0.1 with a per-install token, health check,
+  provider endpoints with automatic model detection and per-endpoint defaults, and a WebSocket
+  event stream that resumes from the last sequence number.
+- `packages/protocol`: the contract between core, clients and the supervisor, written once and
+  exported as JSON Schema.
+- `native/supervisor`: Rust process supervisor skeleton (start, restart with backoff).
+- `apps/web`: minimal Vite + React page to add endpoints and see detected models.
+
+## Layout
+
+| Path | Language | What it is |
+| --- | --- | --- |
+| `apps/core` | TypeScript | The agent service: API, events, providers, later agent and tools |
+| `apps/web` | TypeScript | Browser UI |
+| `apps/desktop` | TypeScript | Electron shell (placeholder until phase 3) |
+| `packages/protocol` | TypeScript → JSON Schema | Commands, events and config shapes |
+| `native/supervisor` | Rust | Starts, restarts and sandboxes every process |
+| `bench/` | | Coding tasks used to compare v1 and v2 |
+| `docs/` | | Architecture, requirements, workflows, decisions, roadmap |
+
+## Run
+
+Requires Node 24+ and, for the supervisor, Rust 1.85+.
+
+```sh
+npm install
+npm run check          # generate schemas, typecheck, test
+npm run dev:core       # core on http://127.0.0.1:7420
+npm run dev:web        # web UI on http://127.0.0.1:5173
+npm run test:native    # Rust supervisor tests
+```
+
+The core prints where its token file is. The web UI's dev server reads it for you.
+For local development, copy `apps/core/.env.example` to `apps/core/.env` so the data folder
+is `.hermione/` in this repo (ignored by git).
+
+On Windows the default Rust toolchain needs the Visual Studio C++ Build Tools for its linker.
+Without them, use the GNU toolchain: `cargo +stable-x86_64-pc-windows-gnu test --manifest-path native/Cargo.toml`.
+
+## Documents
+
+- [Architecture](docs/ARCHITECTURE.md)
+- [Requirements](docs/REQUIREMENTS.md)
+- [Workflows and pipelines](docs/WORKFLOWS.md)
+- [Decisions](docs/DECISIONS.md)
+- [Roadmap and gates](docs/ROADMAP.md)

@@ -1,0 +1,19 @@
+node_modules/
+dist/
+target/
+*.log
+.env
+.env.*
+!.env.example
+
+# Runtime data: database, token, keys, models
+.hermione/
+data/
+llm/runtime/
+*.gguf
+docs/
+bench/
+
+# Editors
+.vscode/
+.idea/

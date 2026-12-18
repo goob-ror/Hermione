@@ -1,0 +1,11 @@
+[package]
+name = "hermione-supervisor"
+version = "0.1.0"
+description = "Starts, restarts and (from phase 2) sandboxes every Hermione process."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+# Phase 0 uses the standard library only. Phase 1 adds windows-sys (job objects) and
+# libc (process groups, rlimits) for tree-kill and limits.
+[dependencies]

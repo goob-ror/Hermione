@@ -1,0 +1,19 @@
+{
+  "name": "@hermione/protocol",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "The contract between Hermione's core, its clients and its helpers.",
+  "exports": {
+    ".": "./src/index.ts",
+    "./schema.json": "./schema/hermione.schema.json"
+  },
+  "scripts": {
+    "gen": "node scripts/gen.ts",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@sinclair/typebox": "^0.34.52"
+  }
+}

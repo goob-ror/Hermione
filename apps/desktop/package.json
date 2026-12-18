@@ -1,0 +1,6 @@
+{
+  "name": "@hermione/desktop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Electron shell for Windows and Linux. Placeholder until phase 3: it will start the supervisor, which starts the core, and load the web UI."
+}

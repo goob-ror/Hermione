@@ -1,0 +1,28 @@
+{
+  "name": "hermione",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Hermione v2: a local agent service with a web UI, voice and a Live2D avatar.",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "gen": "npm run gen -w @hermione/protocol",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "test": "npm run test --workspaces --if-present",
+    "test:native": "cargo test --manifest-path native/Cargo.toml",
+    "check": "npm run gen && npm run typecheck && npm test",
+    "dev:core": "npm run dev -w @hermione/core",
+    "dev:web": "npm run dev -w @hermione/web"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2"
+  }
+}

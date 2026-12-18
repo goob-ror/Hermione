@@ -1,0 +1,55 @@
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+
+export type Db = DatabaseSync;
+
+/** Each entry runs once, in order, inside a transaction. Never edit a shipped entry: add one. */
+const MIGRATIONS: string[] = [
+  `CREATE TABLE endpoints (
+     id TEXT PRIMARY KEY,
+     name TEXT NOT NULL,
+     kind TEXT NOT NULL,
+     base_url TEXT NOT NULL,
+     api_key TEXT,
+     is_default INTEGER NOT NULL DEFAULT 0,
+     defaults TEXT NOT NULL,
+     models TEXT NOT NULL DEFAULT '[]',
+     overrides TEXT NOT NULL DEFAULT '{}',
+     detected_at TEXT,
+     detect_error TEXT,
+     created_at TEXT NOT NULL
+   )`,
+];
+
+/** Opens the database in `dataDir`, or an in-memory one when `dataDir` is ':memory:'. */
+export function openDb(dataDir: string): Db {
+  let file = ':memory:';
+  if (dataDir !== ':memory:') {
+    mkdirSync(dataDir, { recursive: true });
+    file = join(dataDir, 'hermione.db');
+  }
+  const db = new DatabaseSync(file);
+  db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
+  migrate(db);
+  return db;
+}
+
+function migrate(db: Db): void {
+  db.exec('CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL)');
+  const row = db.prepare('SELECT version FROM schema_version').get() as { version: number } | undefined;
+  let version = row?.version ?? 0;
+  if (!row) db.prepare('INSERT INTO schema_version (version) VALUES (0)').run();
+
+  for (; version < MIGRATIONS.length; version++) {
+    db.exec('BEGIN');
+    try {
+      db.exec(MIGRATIONS[version]!);
+      db.prepare('UPDATE schema_version SET version = ?').run(version + 1);
+      db.exec('COMMIT');
+    } catch (err) {
+      db.exec('ROLLBACK');
+      throw err;
+    }
+  }
+}

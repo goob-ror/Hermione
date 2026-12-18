@@ -6,6 +6,15 @@ import { Type, type Static } from '@sinclair/typebox';
 export const PermissionMode = Type.Union([Type.Literal('ask'), Type.Literal('auto'), Type.Literal('off')], { $id: 'PermissionMode' });
 export type PermissionMode = Static<typeof PermissionMode>;
 
+/** How saved API keys are kept. `locked`: sealed with a key that only the system's credential
+ * store holds. Otherwise that store cannot be used (`problem` says why): keys sealed earlier cannot
+ * be read, and on a computer where it never worked they are plain text in the data folder. */
+export const KeyStorage = Type.Object(
+  { locked: Type.Boolean(), where: Type.String(), problem: Type.Optional(Type.String()) },
+  { $id: 'KeyStorage', additionalProperties: false },
+);
+export type KeyStorage = Static<typeof KeyStorage>;
+
 /** Choices that hold for all chats. */
 export const Settings = Type.Object(
   {

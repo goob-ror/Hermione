@@ -1,6 +1,7 @@
 import { loadConfig } from './config.ts';
 import { openDb } from './db.ts';
 import { EventBus } from './events.ts';
+import { systemKeyring } from './secrets.ts';
 import { buildServer } from './server.ts';
 import { loadOrCreateToken } from './token.ts';
 
@@ -8,7 +9,7 @@ async function main(): Promise<void> {
   const config = loadConfig();
   const { token, path: tokenPath } = loadOrCreateToken(config.dataDir);
   const db = openDb(config.dataDir);
-  const app = await buildServer({ config, token, db, events: new EventBus(5000, Date.now()) });
+  const app = await buildServer({ config, token, db, keyring: systemKeyring(), events: new EventBus(5000, Date.now()) });
 
   const stop = async (signal: string) => {
     app.log.info({ signal }, 'shutting down');

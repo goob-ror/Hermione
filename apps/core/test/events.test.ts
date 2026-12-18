@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { openDb } from '../src/db.ts';
 import { EventBus } from '../src/events.ts';
 import { buildServer } from '../src/server.ts';
-import { config, TOKEN } from './helpers.ts';
+import { config, fakeKeyring, TOKEN } from './helpers.ts';
 
 describe('EventBus', () => {
   it('numbers events and returns those after a seq', () => {
@@ -28,7 +28,7 @@ describe('EventBus', () => {
 describe('event socket', () => {
   async function withServer(fn: (url: string, events: EventBus) => Promise<void>) {
     const events = new EventBus();
-    const app = await buildServer({ config: { ...config, port: 0 }, token: TOKEN, db: openDb(':memory:'), events, logger: false });
+    const app = await buildServer({ config: { ...config, port: 0 }, token: TOKEN, db: openDb(':memory:'), keyring: fakeKeyring(), events, logger: false });
     await app.listen({ host: '127.0.0.1', port: 0 });
     const { port } = app.server.address() as { port: number };
     try {

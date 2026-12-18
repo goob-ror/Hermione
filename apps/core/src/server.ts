@@ -1,5 +1,5 @@
 import websocket from '@fastify/websocket';
-import { ClientMessage, PROTOCOL_VERSION, Settings, SettingsUpdate, WS_PROTOCOL, WS_TOKEN_PREFIX, type HermioneEvent } from '@hermione/protocol';
+import { ClientMessage, KeyStorage, PROTOCOL_VERSION, Settings, SettingsUpdate, WS_PROTOCOL, WS_TOKEN_PREFIX, type HermioneEvent } from '@hermione/protocol';
 import { Value } from '@sinclair/typebox/value';
 import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
 import { randomUUID } from 'node:crypto';
@@ -12,6 +12,7 @@ import type { DetectOptions } from './endpoints/detect.ts';
 import { endpointRoutes } from './endpoints/routes.ts';
 import { EndpointStore } from './endpoints/store.ts';
 import { EventBus } from './events.ts';
+import { Secrets, type Keyring } from './secrets.ts';
 import { SettingsStore } from './settings.ts';
 import { tokenMatches } from './token.ts';
 
@@ -21,6 +22,8 @@ export interface ServerDeps {
   config: CoreConfig;
   token: string;
   db: Db;
+  /** Holds the key that seals the saved API keys. */
+  keyring: Keyring;
   events?: EventBus;
   detect?: DetectOptions;
   /** Replaces the network for model calls in tests. */
@@ -126,7 +129,11 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
     uptimeSeconds: Math.round((Date.now() - startedAt) / 1000),
   }));
 
-  const endpoints = new EndpointStore(db);
+  const secrets = new Secrets(db, deps.keyring);
+  await secrets.open();
+  const { problem, where } = secrets.status();
+  if (problem) app.log.warn({ problem, where }, 'saved keys are not protected by the credential store');
+  const endpoints = new EndpointStore(db, secrets);
   const chats = new ChatStore(db);
   chats.failInterrupted();
   const settings = new SettingsStore(db);
@@ -142,8 +149,9 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
   });
 
   await app.register(async (scoped) => {
-    await endpointRoutes(scoped, { store: endpoints, events, ...(deps.detect ? { detect: deps.detect } : {}) });
+    await endpointRoutes(scoped, { store: endpoints, secrets, events, ...(deps.detect ? { detect: deps.detect } : {}) });
     await chatRoutes(scoped, { store: chats, engine, events, settings, dataDir: config.dataDir });
+    scoped.get('/v1/key-storage', { schema: { response: { 200: KeyStorage } } }, async () => secrets.status());
     scoped.get('/v1/settings', { schema: { response: { 200: Settings } } }, async () => settings.get());
     scoped.patch('/v1/settings', { schema: { body: SettingsUpdate, response: { 200: Settings } } }, async (req) => {
       settings.update(req.body as SettingsUpdate);

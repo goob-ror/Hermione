@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import type { CoreConfig } from '../src/config.ts';
 import { openDb } from '../src/db.ts';
 import { EventBus } from '../src/events.ts';
+import type { Keyring } from '../src/secrets.ts';
 import { buildServer } from '../src/server.ts';
 
 export const TOKEN = 'test-token-'.padEnd(43, 'x');
@@ -15,6 +16,11 @@ export const config: CoreConfig = {
   dataDir: mkdtempSync(join(tmpdir(), 'hermione-core-')),
   webOrigins: ['http://127.0.0.1:5173'],
 };
+
+/** A credential store in memory, so tests never touch the real one. */
+export function fakeKeyring(entries = new Map<string, string>()): Keyring & { entries: Map<string, string> } {
+  return { label: 'the test keyring', entries, get: async (id) => entries.get(id), set: async (id, v) => void entries.set(id, v) };
+}
 
 export type FakeRoute = { status?: number; body?: unknown; check?: (headers: Headers) => boolean };
 
@@ -37,7 +43,7 @@ export function fakeFetch(routes: Record<string, FakeRoute>): typeof fetch & { c
 export async function makeApp(routes: Record<string, FakeRoute> = {}): Promise<{ app: FastifyInstance; events: EventBus; fetch: ReturnType<typeof fakeFetch> }> {
   const events = new EventBus();
   const fetch = fakeFetch(routes);
-  const app = await buildServer({ config, token: TOKEN, db: openDb(':memory:'), events, detect: { fetch }, logger: false });
+  const app = await buildServer({ config, token: TOKEN, db: openDb(':memory:'), keyring: fakeKeyring(), events, detect: { fetch }, logger: false });
   await app.ready();
   return { app, events, fetch };
 }

@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { loadConfig } from '../src/config.ts';
 import { openDb } from '../src/db.ts';
 import { EndpointStore } from '../src/endpoints/store.ts';
+import { Secrets, systemKeyring } from '../src/secrets.ts';
 
 const TIMEOUT_MS = 90_000;
 /** Stop using a provider after this many refusals in a row (quota, rate limit, bad login). */
@@ -139,11 +140,11 @@ function toolPassed(r: Reply): boolean {
 
 const config = loadConfig();
 const db = openDb(config.dataDir);
-const store = new EndpointStore(db);
+const store = new EndpointStore(db, new Secrets(db, systemKeyring()));
 const endpoint = store.getDefault();
 if (!endpoint) throw new Error('No default endpoint.');
 if (endpoint.kind !== 'openai') throw new Error('This benchmark needs an OpenAI-compatible endpoint.');
-const key = store.keyFor(endpoint.id);
+const key = await store.keyFor(endpoint.id);
 db.close();
 
 const only = process.argv.includes('--only') ? process.argv[process.argv.indexOf('--only') + 1]!.split(',') : undefined;

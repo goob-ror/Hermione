@@ -3,12 +3,14 @@ import { Type } from '@sinclair/typebox';
 import type { FastifyInstance } from 'fastify';
 import type { EventBus } from '../events.ts';
 import { DetectError, detectEndpoint, normalizeBaseUrl, type DetectOptions } from './detect.ts';
+import { SecretError, type Secrets } from '../secrets.ts';
 import { DEFAULT_DEFAULTS, EndpointStore } from './store.ts';
 
 const IdParams = Type.Object({ id: Type.String() });
 
 export interface EndpointRouteDeps {
   store: EndpointStore;
+  secrets: Secrets;
   events: EventBus;
   detect?: DetectOptions;
 }
@@ -40,12 +42,12 @@ function pickDefaults(current: EndpointDefaults, models: { id: string }[]): Endp
 }
 
 export async function endpointRoutes(app: FastifyInstance, deps: EndpointRouteDeps): Promise<void> {
-  const { store, events } = deps;
+  const { store, secrets, events } = deps;
 
   async function detectInto(id: string, kind: Parameters<typeof detectEndpoint>[0], traceId: string) {
     const ep = store.get(id)!;
     try {
-      const found = await detectEndpoint(kind, ep.baseUrl, store.keyFor(id), deps.detect);
+      const found = await detectEndpoint(kind, ep.baseUrl, await store.keyFor(id), deps.detect);
       store.update(id, {
         kind: found.kind,
         baseUrl: found.baseUrl,
@@ -55,7 +57,7 @@ export async function endpointRoutes(app: FastifyInstance, deps: EndpointRouteDe
         detectError: null,
       });
     } catch (err) {
-      const message = err instanceof DetectError ? err.message : 'Detection failed.';
+      const message = err instanceof DetectError || err instanceof SecretError ? err.message : 'Detection failed.';
       if (err instanceof DetectError) app.log.warn({ traceId, attempts: err.attempts }, 'endpoint detection failed');
       store.update(id, { detectError: message });
     }
@@ -72,6 +74,7 @@ export async function endpointRoutes(app: FastifyInstance, deps: EndpointRouteDe
 
   app.post('/v1/endpoints', { schema: { body: EndpointCreate, response: { 201: Endpoint } } }, async (req, reply) => {
     const body = req.body as EndpointCreate;
+    if (body.apiKey) await secrets.open();
     const created = store.create({
       name: body.name.trim(),
       kind: body.kind && body.kind !== 'auto' ? body.kind : 'openai',
@@ -93,6 +96,7 @@ export async function endpointRoutes(app: FastifyInstance, deps: EndpointRouteDe
     if (!current) throw notFound();
 
     const baseUrl = body.baseUrl !== undefined ? cleanUrl(body.baseUrl) : undefined;
+    if (body.apiKey) await secrets.open();
     store.update(id, {
       ...(body.name !== undefined ? { name: body.name.trim() } : {}),
       ...(baseUrl !== undefined ? { baseUrl } : {}),

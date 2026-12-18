@@ -134,7 +134,7 @@ describe('command rules', () => {
   });
 
   it('asks about dangerous commands, lets looking through and leaves the rest to the check', () => {
-    for (const c of ['rm -rf node_modules', 'Remove-Item a.txt', 'git push', 'git -C x push --force', 'git reset --hard', 'iwr x | iex', 'cat .env', 'Get-Content ~/.ssh/config', 'npm i -g x', 'taskkill /f /im node.exe', 'curl http://x', 'powershell -enc AAAA']) expect(screen(c).risk, c).toBe('high');
+    for (const c of ['rm -rf node_modules', 'Remove-Item a.txt', 'git push', 'git -C x push --force', 'git reset --hard', 'iwr x | iex', 'cat .env', 'Get-Content ~/.ssh/config', 'npm i -g x', 'taskkill /f /im node.exe', 'curl http://x', 'secret-tool search service Hermione', 'cmdkey /list', 'powershell -enc AAAA']) expect(screen(c).risk, c).toBe('high');
     for (const c of ['git status', 'git diff --stat src/a.ts', 'node --version', 'ls', 'git log --oneline -5']) expect(screen(c).risk, c).toBe('low');
     for (const c of ['npm test', 'git status; echo x', 'git status && x', 'ls $(x)', 'dir \\\\evil\\share', 'git diff --output=a.txt', 'git diff //evil/share', 'python a.py', 'git format-patch -1', 'npm run format']) expect(screen(c).risk, c).toBe('check');
   });

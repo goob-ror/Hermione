@@ -10,7 +10,7 @@ import { ThinkSplitter } from '../src/chat/think-split.ts';
 import { openDb } from '../src/db.ts';
 import { EventBus } from '../src/events.ts';
 import { buildServer } from '../src/server.ts';
-import { auth, config, fakeFetch, TOKEN } from './helpers.ts';
+import { auth, config, fakeFetch, fakeKeyring, TOKEN } from './helpers.ts';
 
 type Call = { url: string; body: any; headers: Headers };
 type Handler = (call: Call, signal: AbortSignal) => Response;
@@ -52,6 +52,7 @@ describe('chat', () => {
       config,
       token: TOKEN,
       db: openDb(':memory:'),
+      keyring: fakeKeyring(),
       events,
       logger: false,
       modelFetch,

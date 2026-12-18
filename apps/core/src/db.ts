@@ -1,4 +1,4 @@
-import { mkdirSync } from 'node:fs';
+import { chmodSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
@@ -69,6 +69,9 @@ const MIGRATIONS: string[] = [
    )`,
   `ALTER TABLE sessions ADD COLUMN mode TEXT NOT NULL DEFAULT 'ask';
    CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)`,
+  `CREATE TABLE secrets (name TEXT PRIMARY KEY, value TEXT NOT NULL, sealed INTEGER NOT NULL DEFAULT 0);
+   INSERT INTO secrets (name, value) SELECT 'endpoint:' || id, api_key FROM endpoints WHERE api_key <> '';
+   ALTER TABLE endpoints DROP COLUMN api_key`,
 ];
 
 /** Opens the database in `dataDir`, or an in-memory one when `dataDir` is ':memory:'. */
@@ -76,10 +79,12 @@ export function openDb(dataDir: string): Db {
   let file = ':memory:';
   if (dataDir !== ':memory:') {
     mkdirSync(dataDir, { recursive: true });
+    // Chats and settings are nobody else's business. Windows uses the folder's own permissions.
+    if (process.platform !== 'win32') chmodSync(dataDir, 0o700);
     file = join(dataDir, 'hermione.db');
   }
   const db = new DatabaseSync(file);
-  db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
+  db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000; PRAGMA secure_delete = ON;');
   migrate(db);
   return db;
 }

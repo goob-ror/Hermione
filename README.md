@@ -20,10 +20,12 @@ Phase 1 (core and chat), in progress. What works today:
   can look at. Searches go to Exa's public service. Captures need Chrome or Edge.
 - Permission modes per chat: Ask first, Auto (rules, then a check by the model, then you) and
   Don't ask. Dangerous steps ask in every mode.
+- API keys are encrypted in the database, with a master key kept in Windows Credential Manager or
+  the Linux keyring (Secret Service).
 - `apps/web`: chat, approvals, document and changes panel, attachments, providers, themes.
 - `native/supervisor`: skeleton only; nothing uses it yet.
 
-Not there yet: MCP and skills, keys in the system's credential store,
+Not there yet: MCP and skills,
 reading scanned documents, coding features beyond the basic tools, voice, the Live2D avatar.
 
 ## Layout

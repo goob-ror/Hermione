@@ -18,7 +18,7 @@ const NEVER: Array<[RegExp, string]> = [
 /** The user is asked, in Auto and Off too. */
 const ALWAYS_ASK: Array<[RegExp, string]> = [
   [/\b(?:iex|invoke-expression)\b|\|\s*(?:sh|bash|zsh|pwsh|powershell|python3?|node)\b|-e(?:nc|ncodedcommand)\b\s/i, 'runs text as a program'],
-  [/(?:\.hermione\b|\.env\b|\bid_(?:rsa|ed25519|ecdsa)\b|\.(?:pem|pfx|p12|kdbx)\b|\.npmrc|\.ssh\b|\.aws\b|git-credentials|credentials\.json|\bcmdkey\b|credential ?manager|[\\/]login data\b)/i, 'touches stored keys or passwords'],
+  [/(?:\.hermione\b|\.env\b|\bid_(?:rsa|ed25519|ecdsa)\b|\.(?:pem|pfx|p12|kdbx)\b|\.npmrc|\.ssh\b|\.aws\b|git-credentials|credentials\.json|\bcmdkey\b|credential ?manager|\bcredread|\bsecret-tool\b|\bkeyring\b|\bvaultcmd\b|protecteddata|[\\/]login data\b)/i, 'touches stored keys or passwords'],
   [/\b(?:shutdown|restart-computer|stop-computer|reboot|poweroff)\b/i, 'turns off or restarts the computer'],
   [/\bgit\b[^\n;|&]*\bpush\b|\b(?:npm|pnpm|yarn)\s+publish\b|\bdocker\s+push\b|\bgh\s+(?:pr|release|issue|repo)\s+(?:create|merge|edit|delete|comment)\b/i, 'publishes something'],
   [/\bgit\b[^\n;|&]*\b(?:reset\s+--hard|clean\s+-\w*f|checkout\s+(?:--\s|\.)|restore\b|stash\s+(?:drop|clear)|branch\s+-D\b)/, 'throws away changes'],

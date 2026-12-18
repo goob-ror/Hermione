@@ -1,6 +1,7 @@
 import type { Endpoint, EndpointDefaults, EndpointKind, ModelInfo, ModelOverride } from '@hermione/protocol';
 import { randomUUID } from 'node:crypto';
 import type { Db } from '../db.ts';
+import type { Secrets } from '../secrets.ts';
 
 type Overrides = Record<string, Omit<ModelOverride, 'modelId'>>;
 
@@ -9,7 +10,7 @@ interface Row {
   name: string;
   kind: string;
   base_url: string;
-  api_key: string | null;
+  has_key: number;
   is_default: number;
   defaults: string;
   models: string;
@@ -58,7 +59,7 @@ function toEndpoint(row: Row): Endpoint {
     name: row.name,
     kind: row.kind as EndpointKind,
     baseUrl: row.base_url,
-    hasKey: Boolean(row.api_key),
+    hasKey: row.has_key === 1,
     isDefault: row.is_default === 1,
     defaults: JSON.parse(row.defaults) as EndpointDefaults,
     models: applyOverrides(JSON.parse(row.models) as ModelInfo[], overrides),
@@ -67,32 +68,36 @@ function toEndpoint(row: Row): Endpoint {
   };
 }
 
-/** Endpoint records. The API key is stored here but never leaves through `Endpoint`;
+const SELECT = "SELECT e.*, EXISTS (SELECT 1 FROM secrets WHERE name = 'endpoint:' || e.id) AS has_key FROM endpoints e";
+const secretName = (id: string) => `endpoint:${id}`;
+
+/** Endpoint records. The API key is kept in `Secrets` and never leaves through `Endpoint`;
  * only `keyFor` returns it, for the core's own outgoing requests. */
 export class EndpointStore {
   private readonly db: Db;
+  private readonly secrets: Secrets;
 
-  constructor(db: Db) {
+  constructor(db: Db, secrets: Secrets) {
     this.db = db;
+    this.secrets = secrets;
   }
 
   list(): Endpoint[] {
-    const rows = this.db.prepare('SELECT * FROM endpoints ORDER BY created_at, rowid').all() as unknown as Row[];
+    const rows = this.db.prepare(`${SELECT} ORDER BY e.created_at, e.rowid`).all() as unknown as Row[];
     return rows.map(toEndpoint);
   }
 
   get(id: string): Endpoint | undefined {
-    const row = this.db.prepare('SELECT * FROM endpoints WHERE id = ?').get(id) as unknown as Row | undefined;
+    const row = this.db.prepare(`${SELECT} WHERE e.id = ?`).get(id) as unknown as Row | undefined;
     return row ? toEndpoint(row) : undefined;
   }
 
-  keyFor(id: string): string | undefined {
-    const row = this.db.prepare('SELECT api_key FROM endpoints WHERE id = ?').get(id) as { api_key: string | null } | undefined;
-    return row?.api_key ?? undefined;
+  keyFor(id: string): Promise<string | undefined> {
+    return this.secrets.get(secretName(id));
   }
 
   getDefault(): Endpoint | undefined {
-    const row = this.db.prepare('SELECT * FROM endpoints WHERE is_default = 1').get() as unknown as Row | undefined;
+    const row = this.db.prepare(`${SELECT} WHERE e.is_default = 1`).get() as unknown as Row | undefined;
     return row ? toEndpoint(row) : undefined;
   }
 
@@ -103,15 +108,14 @@ export class EndpointStore {
       if (input.isDefault) this.db.prepare('UPDATE endpoints SET is_default = 0').run();
       this.db
         .prepare(
-          `INSERT INTO endpoints (id, name, kind, base_url, api_key, is_default, defaults, models, detected_at, detect_error, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO endpoints (id, name, kind, base_url, is_default, defaults, models, detected_at, detect_error, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           id,
           input.name,
           input.kind,
           input.baseUrl,
-          input.apiKey || null,
           input.isDefault || first ? 1 : 0,
           JSON.stringify(input.defaults),
           JSON.stringify(input.models),
@@ -119,6 +123,7 @@ export class EndpointStore {
           input.detectError ?? null,
           new Date().toISOString(),
         );
+      if (input.apiKey) this.secrets.set(secretName(id), input.apiKey);
     });
     return this.get(id)!;
   }
@@ -134,13 +139,14 @@ export class EndpointStore {
     if (patch.name !== undefined) set('name', patch.name);
     if (patch.kind !== undefined) set('kind', patch.kind);
     if (patch.baseUrl !== undefined) set('base_url', patch.baseUrl);
-    if (patch.apiKey !== undefined) set('api_key', patch.apiKey || null);
     if (patch.defaults !== undefined) set('defaults', JSON.stringify(patch.defaults));
     if (patch.models !== undefined) set('models', JSON.stringify(patch.models));
     if (patch.detectedAt !== undefined) set('detected_at', patch.detectedAt);
     if (patch.detectError !== undefined) set('detect_error', patch.detectError);
 
     this.transaction(() => {
+      if (patch.apiKey) this.secrets.set(secretName(id), patch.apiKey);
+      else if (patch.apiKey !== undefined) this.secrets.delete(secretName(id));
       if (patch.isDefault === true) {
         this.db.prepare('UPDATE endpoints SET is_default = 0').run();
         set('is_default', 1);
@@ -168,6 +174,7 @@ export class EndpointStore {
     let removed = false;
     this.transaction(() => {
       removed = Number(this.db.prepare('DELETE FROM endpoints WHERE id = ?').run(id).changes) > 0;
+      this.secrets.delete(secretName(id));
       this.ensureDefault();
     });
     return removed;

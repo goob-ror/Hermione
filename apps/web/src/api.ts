@@ -1,4 +1,4 @@
-import type { ApiError, Endpoint, EndpointCreate, EndpointUpdate, HermioneEvent, ApprovalDecision, FileDiff, FileRef, FileText, Session, SessionDetail, SessionUpdate, Settings, SettingsUpdate, TurnAccepted, TurnStart, UndoResult } from '@hermione/protocol';
+import type { ApiError, Endpoint, EndpointCreate, EndpointUpdate, HermioneEvent, KeyStorage, ApprovalDecision, FileDiff, FileRef, FileText, Session, SessionDetail, SessionUpdate, Settings, SettingsUpdate, TurnAccepted, TurnStart, UndoResult } from '@hermione/protocol';
 import { WS_PROTOCOL } from '@hermione/protocol';
 
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
@@ -25,6 +25,7 @@ export const api = {
   updateEndpoint: (id: string, body: EndpointUpdate) => call<Endpoint>('PATCH', `/v1/endpoints/${id}`, body),
   deleteEndpoint: (id: string) => call<void>('DELETE', `/v1/endpoints/${id}`),
   detect: (id: string) => call<Endpoint>('POST', `/v1/endpoints/${id}/detect`),
+  keyStorage: () => call<KeyStorage>('GET', '/v1/key-storage'),
   getSettings: () => call<Settings>('GET', '/v1/settings'),
   updateSettings: (body: SettingsUpdate) => call<Settings>('PATCH', '/v1/settings', body),
   listSessions: () => call<Session[]>('GET', '/v1/sessions'),

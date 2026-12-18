@@ -1,6 +1,6 @@
-import type { Endpoint, EndpointKindInput, Effort, Settings as Choices, SettingsUpdate, Thinking } from '@hermione/protocol';
+import type { Endpoint, EndpointKindInput, Effort, KeyStorage, Settings as Choices, SettingsUpdate, Thinking } from '@hermione/protocol';
 import { Moon, Plus, Sun } from 'lucide-react';
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { api } from './api.ts';
 import { usePreference } from './preferences.ts';
 
@@ -30,6 +30,8 @@ interface SettingsProps {
 export function Settings({ choices, endpoints, refresh, onError, theme, setTheme }: SettingsProps) {
   const [name, setName] = usePreference('name');
   const [adding, setAdding] = useState(false);
+  const [keys, setKeys] = useState<KeyStorage>();
+  useEffect(() => void api.keyStorage().then(setKeys, () => undefined), [endpoints]);
   const choose = (patch: SettingsUpdate) => void api.updateSettings(patch).catch((err: Error) => onError(err.message));
   const empty = endpoints?.length === 0;
 
@@ -61,6 +63,11 @@ export function Settings({ choices, endpoints, refresh, onError, theme, setTheme
           <button className="add-button" onClick={() => setAdding(true)}>
             <Plus size={16} /> Add provider
           </button>
+        )}
+        {keys && (
+          <p className={keys.locked ? 'message-note' : 'message-error'}>
+            {keys.locked ? `API keys are encrypted and locked with ${keys.where}.` : `${keys.where[0]?.toUpperCase()}${keys.where.slice(1)} cannot be used, so saved API keys are unprotected or cannot be read. Start or unlock it, then restart Hermione.`}
+          </p>
         )}
       </div>
 

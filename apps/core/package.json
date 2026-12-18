@@ -16,6 +16,7 @@
     "@hermione/protocol": "*",
     "@joplin/turndown-plugin-gfm": "^1.0.71",
     "@mixmark-io/domino": "^2.3.0",
+    "@napi-rs/keyring": "2.1.2",
     "@sinclair/typebox": "^0.34.52",
     "diff": "^9.0.0",
     "docx": "^9.17.0",

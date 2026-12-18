@@ -11,6 +11,7 @@ import { fileRef, ToolError, Workspace } from '../tools/workspace.ts';
 import { KnownLinks } from '../web/links.ts';
 import { buildContext, room, sizeOf, TokenRatio } from './context.ts';
 import { judge } from './judge.ts';
+import { SecretError } from '../secrets.ts';
 import { ModelError, plain, streamModel, type ChatMessage, type ToolCall } from './model.ts';
 import { systemPrompt } from './prompt.ts';
 import { NEW_TITLE, withFiles, type ChatStore, type MessagePatch } from './store.ts';
@@ -284,7 +285,7 @@ export class ChatEngine {
       finish = undefined;
       const stream = streamModel({
         endpoint,
-        apiKey: endpoints.keyFor(endpoint.id),
+        apiKey: await endpoints.keyFor(endpoint.id),
         model,
         thinking: input.thinking ?? endpoint.defaults.thinking,
         effort: input.effort ?? endpoint.defaults.effort,
@@ -354,7 +355,7 @@ export class ChatEngine {
         status = 'cancelled';
       } else {
         status = 'failed';
-        error = err instanceof ModelError ? err.message : 'Something went wrong while answering.';
+        error = err instanceof ModelError || err instanceof SecretError ? err.message : 'Something went wrong while answering.';
       }
     } finally {
       clearInterval(flushTimer);
@@ -467,7 +468,7 @@ export class ChatEngine {
     const { endpoints, fetch } = this.deps;
     const said = await judge({
       endpoint: q.endpoint,
-      apiKey: endpoints.keyFor(q.endpoint.id),
+      apiKey: await endpoints.keyFor(q.endpoint.id),
       model: q.model,
       action: { tool: q.tool, details: q.approval.preview ?? q.title },
       folder: q.folder,

@@ -1,14 +1,14 @@
 import type { Endpoint, SessionDetail } from '@hermione/protocol';
-import { mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { buildContext } from '../src/chat/context.ts';
 import { emptyPromise, findMessages } from '../src/chat/recall.ts';
 import { judge } from '../src/chat/judge.ts';
 import type { ChatMessage } from '../src/chat/model.ts';
 import { toFold } from '../src/chat/summary.ts';
-import { CHECK, checkFiles } from '../src/chat/verify.ts';
+import { CHECK, checkFiles, projectChecks, writtenCall } from '../src/chat/verify.ts';
 import { openDb } from '../src/db.ts';
 import { EventBus } from '../src/events.ts';
 import { Notes } from '../src/extend/notes.ts';
@@ -219,19 +219,76 @@ describe('checking her work', () => {
     expect(n).toBe(6);
   });
 
-  it('asks for the tests once when code changed, and not when they ran or there are none', async () => {
-    let script = [() => wants('fs_write', { path: 'a.mjs', content: 'export const a = 1;' }), () => says('Done.'), () => says('No way to test here.')];
-    const t = await setup(() => script.shift()!());
-    await writeFile(join(t.folder, 'package.json'), '{"scripts":{"test":"vitest"}}');
-    await t.say(await t.chat(), 'Write a.mjs');
-    expect(t.sent[2].messages.at(-1).content).toContain('npm run test');
-    expect(script).toHaveLength(0);
+  const code = (text: string) => () => wants('fs_write', { path: 'a.mjs', content: text });
+  /** A project whose test passes as soon as a.mjs says so. */
+  const project = async (folder: string) => {
+    await writeFile(join(folder, 'test.mjs'), "import { a } from './a.mjs';\nif (a !== 2) { console.error('a must be 2'); process.exit(1); }\n");
+    await writeFile(join(folder, 'package.json'), '{"scripts":{"test":"node test.mjs"}}');
+  };
+  const isJudge = (body: any) => body.messages[0].content.startsWith('You are a safety check');
+  const allow = () => says('{"decision":"allow"}');
+  const scripted = async (script: Array<() => Response>) => {
+    const t = await setup((body) => (isJudge(body) ? allow() : script.shift()!()));
+    await project(t.folder);
+    return { ...t, asked: () => t.sent.filter((b) => !isJudge(b)), left: script };
+  };
 
-    script = [() => wants('fs_write', { path: 'b.mjs', content: 'export const b = 1;' }), () => wants('shell_run', { command: 'git status' }), () => says('Done.')];
-    expect((await t.say(await t.chat(), 'Write b.mjs')).text).toBe('Done.');
-    await writeFile(join(t.folder, 'package.json'), '{}');
-    script = [() => wants('fs_write', { path: 'c.mjs', content: 'export const c = 1;' }), () => says('Done.')];
-    expect((await t.say(await t.chat(), 'Write c.mjs')).text).toBe('Done.');
+  it('runs the tests of the project by itself, and sends her back when they fail', async () => {
+    const t = await scripted([code('export const a = 1;'), () => says('All tests pass.'), code('export const a = 2;'), () => says('Now they do.')]);
+    const reply = await t.say(await t.chat(), 'Write a.mjs');
+    expect(reply.steps.filter((s) => s.tool === 'shell_run').map((s) => [s.preview, /Exit code (\d)/.exec(s.output!)![1]])).toEqual([['npm run test', '1'], ['npm run test', '0']]);
+    expect(t.asked()[2].messages.at(-1)).toMatchObject({ role: 'user', content: expect.stringMatching(/they fail[\s\S]*a must be 2/) });
+    expect(reply.error).toBeUndefined();
+    expect(t.left).toHaveLength(0);
+  });
+
+  it('believes the exit code, not what she says about it', async () => {
+    const t = await scripted([code('export const a = 2;'), () => wants('shell_run', { command: 'npm test' }), () => says('Tested.')]);
+    expect((await t.say(await t.chat(), 'Write a.mjs')).steps.filter((s) => s.tool === 'shell_run')).toHaveLength(1);
+    const u = await scripted([code('export const a = 1;'), () => wants('shell_run', { command: 'npm test; echo fine' }), () => says('Tested.'), () => says('That is not mine.')]);
+    const reply = await u.say(await u.chat(), 'Write a.mjs');
+    expect(reply.steps.filter((s) => s.tool === 'shell_run')).toHaveLength(2);
+    expect(reply).toMatchObject({ status: 'done', error: 'The project’s own checks still fail: npm run test.' });
+  });
+
+  it('gives up on failing tests after two repairs', async () => {
+    let n = 0;
+    const t = await setup((body) => (isJudge(body) ? allow() : n++ % 2 ? says('Done.') : code(`export const a = ${n + 10};`)()));
+    await project(t.folder);
+    expect((await t.say(await t.chat(), 'Write a.mjs')).error).toContain('still fail: npm run test');
+    expect(n).toBe(6);
+  });
+
+  it('asks before it runs them, and takes a no', async () => {
+    const t = await scripted([code('export const a = 1;'), () => says('Done.')]);
+    const id = await t.chat();
+    await t.call('PATCH', `/v1/sessions/${id}`, { mode: 'ask' });
+    const waiting = await t.say(id, 'Write a.mjs');
+    await t.call('POST', `/v1/sessions/${id}/approvals/${waiting.steps[0]!.id}`, { decision: 'allow' });
+    let check;
+    for (let i = 0; i < 500 && !check; i++) check = (await t.done(id)).steps.find((s) => s.tool === 'shell_run' && s.status === 'waiting');
+    await t.call('POST', `/v1/sessions/${id}/approvals/${check!.id}`, { decision: 'deny' });
+    for (let i = 0; i < 500 && (await t.call('GET', `/v1/sessions/${id}`)).json().session.running; i++) await new Promise((r) => setTimeout(r, 10));
+    const reply = await t.done(id);
+    expect(reply.steps.at(-1)).toMatchObject({ tool: 'shell_run', status: 'denied' });
+    expect([reply.text, reply.error]).toEqual(['Done.', undefined]);
+  });
+
+  it('knows the checks of a project, also of one inside the folder', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'hermione-checks-'));
+    const changed = (path: string) => [{ path, abs: join(dir, path), hash: '' }];
+    const put = async (path: string, text: string) => (await mkdir(dirname(join(dir, path)), { recursive: true }), await writeFile(join(dir, path), text));
+    await put('web/package.json', '{"scripts":{"typecheck":"tsc","test":"vitest","lint":"eslint"}}');
+    await put('web/src/a.ts', '');
+    await put('tool/Cargo.toml', '');
+    expect(await projectChecks(dir, changed('web/src/a.ts'))).toEqual(['cd "web"; npm run typecheck', 'cd "web"; npm run test']);
+    expect(await projectChecks(dir, changed('tool/src/a.rs'))).toEqual(['cd "tool"; cargo test']);
+    expect(await projectChecks(dir, changed('web/readme.md'))).toEqual([]);
+    expect(await projectChecks(dir, changed('loose.py'))).toEqual([]);
+    await put('package.json', '{"scripts":{"test":"echo \\"Error: no test specified\\" && exit 1"}}');
+    expect(await projectChecks(dir, changed('loose.ts'))).toEqual([]);
+    await put('package.json', '{"scripts":{"test":"vitest run"}}');
+    expect(await projectChecks(dir, changed('web/src/a.ts'))).toEqual(['npm run test']);
   });
 
   it('knows broken from fine, and says nothing about what it cannot judge', async () => {
@@ -241,6 +298,28 @@ describe('checking her work', () => {
     const { checked, problems } = await checkFiles([...made, { path: 'gone.json', abs: join(dir, 'gone.json'), hash: '' }], new AbortController().signal);
     expect(checked).toEqual(['ok.json', 'bad.yaml', 'ok.yml', 'bad.mjs', 'ok.js']);
     expect(problems.map((p) => p.path)).toEqual(['bad.yaml', 'bad.mjs']);
+  });
+});
+
+describe('long work', () => {
+  it('ends with a report and a note, not in the middle', async () => {
+    let n = 0;
+    const t = await setup((body) => (body.messages.at(-1).content.includes('used all the steps') ? says('Half of it is done.') : wants('fs_list', { path: '.', recursive: n++ % 2 === 0 })));
+    const reply = await t.say(await t.chat(), 'Do a lot');
+    expect(n).toBe(50);
+    expect(reply).toMatchObject({ status: 'done', text: 'Half of it is done.', error: expect.stringContaining('may not be finished') });
+    expect(t.sent.at(-1).tools.length).toBeGreaterThan(0);
+    const told = t.sent.at(-1).messages.filter((m: ChatMessage) => m.role === 'user' && m.content.startsWith(CHECK));
+    expect(told.map((m: ChatMessage) => m.content)).toEqual([expect.stringContaining('8 rounds of steps are left'), expect.stringContaining('used all the steps')]);
+  });
+
+  it('goes on when a call was only written down', async () => {
+    const script = [() => says('Let me look.\n\n[Tool call: fs_list({"path":"."})]'), () => wants('fs_list', { path: '.' }), () => says('It is empty.')];
+    const t = await setup(() => script.shift()!());
+    const reply = await t.say(await t.chat(), 'What is there?');
+    expect(reply.steps).toHaveLength(1);
+    expect(reply.text).toMatch(/It is empty\.$/);
+    expect(writtenCall('Write `[Tool call: x()]` in the docs.')).toBe(false);
   });
 });
 

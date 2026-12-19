@@ -1,4 +1,4 @@
-import type { ApiError, Connector, ConnectorAdd, Skill, SkillAdd, Endpoint, EndpointCreate, EndpointUpdate, HermioneEvent, KeyStorage, ApprovalDecision, FileDiff, FileRef, FileText, Session, SessionDetail, SessionUpdate, Settings, SettingsUpdate, TurnAccepted, TurnStart, UndoResult } from '@hermione/protocol';
+import type { ApiError, Connector, ConnectorAdd, Skill, SkillAdd, Endpoint, EndpointCreate, EndpointUpdate, HermioneEvent, KeyStorage, Note, ApprovalDecision, FileDiff, FileRef, FileText, Session, SessionDetail, SessionUpdate, Settings, SettingsUpdate, TurnAccepted, TurnStart, UndoResult } from '@hermione/protocol';
 import { WS_PROTOCOL } from '@hermione/protocol';
 
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
@@ -37,6 +37,8 @@ export const api = {
   addSkill: (body: SkillAdd) => call<Skill[]>('POST', '/v1/skills', body),
   toggleSkill: (id: string, enabled: boolean) => call<Skill[]>('PATCH', `/v1/skills/${id}`, { enabled }),
   deleteSkill: (id: string) => call<Skill[]>('DELETE', `/v1/skills/${id}`),
+  notes: () => call<Note[]>('GET', '/v1/notes'),
+  deleteNote: (id: number) => call<Note[]>('DELETE', `/v1/notes/${id}`),
   listSessions: () => call<Session[]>('GET', '/v1/sessions'),
   createSession: () => call<Session>('POST', '/v1/sessions'),
   getSession: (id: string) => call<SessionDetail>('GET', `/v1/sessions/${encodeURIComponent(id)}`),

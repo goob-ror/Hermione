@@ -14,7 +14,7 @@ const CALL_MS = 300_000;
 /** A server nobody used for this long is stopped, to free its memory. */
 const IDLE_MS = 30 * 60_000;
 /** A connector whose tools are longer than this, in characters, is loaded tool by tool. */
-const WHOLE = 8_000;
+const WHOLE = 16_000;
 const MAX_TEXT = 20_000;
 
 type Known = Pick<McpTool, 'name' | 'title' | 'description' | 'inputSchema' | 'annotations'>;

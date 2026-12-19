@@ -56,3 +56,7 @@ export const SkillAdd = Type.Object(
   { $id: 'SkillAdd', additionalProperties: false },
 );
 export type SkillAdd = Static<typeof SkillAdd>;
+
+/** A short fact about the user that Hermione knows in every chat. */
+export const Note = Type.Object({ id: Type.Integer(), text: Type.String(), createdAt: Type.String() }, { $id: 'Note', additionalProperties: false });
+export type Note = Static<typeof Note>;

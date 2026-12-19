@@ -12,6 +12,7 @@ import type { DetectOptions } from './endpoints/detect.ts';
 import { endpointRoutes } from './endpoints/routes.ts';
 import { EndpointStore } from './endpoints/store.ts';
 import { Connectors } from './extend/connectors.ts';
+import { Notes } from './extend/notes.ts';
 import { extendRoutes } from './extend/routes.ts';
 import { Skills } from './extend/skills.ts';
 import { EventBus } from './events.ts';
@@ -144,6 +145,7 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
   const settings = new SettingsStore(db);
   const connectors = new Connectors(db, secrets);
   const skills = new Skills(db, config.dataDir, deps.skillFolders);
+  const notes = new Notes(db);
   const engine = new ChatEngine({
     store: chats,
     endpoints,
@@ -151,6 +153,7 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
     settings,
     connectors,
     skills,
+    notes,
     dataDir: config.dataDir,
     ownPorts: new Set([config.port, ...config.webOrigins.map((o) => Number(new URL(o).port))]),
     ...(deps.modelFetch ? { fetch: deps.modelFetch } : {}),
@@ -160,7 +163,7 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
   await app.register(async (scoped) => {
     await endpointRoutes(scoped, { store: endpoints, secrets, events, ...(deps.detect ? { detect: deps.detect } : {}) });
     await chatRoutes(scoped, { store: chats, engine, events, settings, dataDir: config.dataDir });
-    await extendRoutes(scoped, { connectors, skills, events });
+    await extendRoutes(scoped, { connectors, skills, notes, events });
     scoped.get('/v1/key-storage', { schema: { response: { 200: KeyStorage } } }, async () => secrets.status());
     scoped.get('/v1/settings', { schema: { response: { 200: Settings } } }, async () => settings.get());
     scoped.patch('/v1/settings', { schema: { body: SettingsUpdate, response: { 200: Settings } } }, async (req) => {

@@ -2,7 +2,7 @@ import type { Endpoint, EndpointKindInput, Effort, KeyStorage, Settings as Choic
 import { Moon, Plus, Sun } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
 import { api } from './api.ts';
-import { Connectors, Skills } from './Extend.tsx';
+import { Connectors, Notes, Skills } from './Extend.tsx';
 import { usePreference } from './preferences.ts';
 
 const KINDS: Array<{ value: EndpointKindInput; label: string }> = [
@@ -72,6 +72,7 @@ export function Settings({ choices, endpoints, refresh, onError, theme, setTheme
         )}
       </div>
 
+      <Notes onError={onError} />
       <Connectors onError={onError} />
       <Skills onError={onError} />
 
@@ -114,6 +115,8 @@ export function Settings({ choices, endpoints, refresh, onError, theme, setTheme
           <li>In every mode she asks before dangerous steps, such as deleting, publishing, or opening files that may hold passwords.</li>
           <li>Web searches go to Exa, a search service. Pages are opened without your sign-ins, and your home network is off limits.</li>
           <li>Connectors are asked about like commands. Auto goes ahead with reading on this computer, and has the rest checked.</li>
+          <li>She keeps notes about you by herself. Once she has read files, pages or other output in a chat, new notes follow the mode, like commands.</li>
+          <li>After changing files she checks them, and runs the project's tests if there are any.</li>
           <li>File changes can be undone from the chat. What commands do cannot.</li>
           <li>Everything the model reads is sent to the provider you connected.</li>
         </ul>
@@ -278,6 +281,15 @@ function Provider({ ep, onChange, onError }: { ep: Endpoint; onChange: () => voi
       {editing && (
         <div className="provider-edit">
           <p className="message-note">{ep.baseUrl}</p>
+          {ep.models.length > 0 && (
+            <label>
+              Safety checks in Auto use
+              <select value={ep.defaults.checkModel ?? ''} disabled={busy} onChange={(e) => setDefault({ checkModel: e.target.value })}>
+                <option value="">The same model</option>
+                {models}
+              </select>
+            </label>
+          )}
           <form
             className="key-form"
             onSubmit={(e) => {

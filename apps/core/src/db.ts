@@ -81,6 +81,12 @@ const MIGRATIONS: string[] = [
      tools TEXT NOT NULL,
      created_at TEXT NOT NULL
    )`,
+  `CREATE TABLE notes (id INTEGER PRIMARY KEY AUTOINCREMENT, text TEXT NOT NULL, created_at TEXT NOT NULL);
+   CREATE TABLE summaries (
+     session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+     upto INTEGER NOT NULL,
+     text TEXT NOT NULL
+   )`,
 ];
 
 /** Opens the database in `dataDir`, or an in-memory one when `dataDir` is ':memory:'. */

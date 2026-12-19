@@ -42,7 +42,7 @@ describe('saved keys', () => {
     const dir = folder();
     // The database as version 4 left it, with a key that was replaced once.
     const old = openDb(dir);
-    old.exec(`DROP TABLE secrets; DROP TABLE connectors; ALTER TABLE endpoints ADD COLUMN api_key TEXT; UPDATE schema_version SET version = 4; PRAGMA secure_delete = OFF`);
+    old.exec(`DROP TABLE secrets; DROP TABLE connectors; DROP TABLE notes; DROP TABLE summaries; ALTER TABLE endpoints ADD COLUMN api_key TEXT; UPDATE schema_version SET version = 4; PRAGMA secure_delete = OFF`);
     const add = old.prepare(`INSERT INTO endpoints (id, name, kind, base_url, api_key, defaults, created_at) VALUES (?, 'x', 'openai', 'http://x', ?, '{"thinking":"auto","effort":"low"}', '2026')`);
     add.run('a', `${KEY}-old`);
     old.prepare('UPDATE endpoints SET api_key = ?').run(KEY);

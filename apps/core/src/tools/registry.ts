@@ -18,7 +18,7 @@ const loadTools = tool({
   description: `Get more tools. Packs: ${Object.entries(PACKS)
     .map(([name, what]) => `${name} (${what})`)
     .join('; ')}.`,
-  parameters: Type.Object({ pack: Type.String(), tools: Type.Optional(Type.Array(Type.String(), { description: 'Only these, for a connector with many' })) }),
+  parameters: Type.Object({ pack: Type.String(), tools: Type.Optional(Type.Array(Type.String(), { description: 'For a connector: just the ones you need, if their names tell you' })) }),
   async prepare({ pack, tools }, ctx) {
     return {
       title: `Get the ${pack} tools`,

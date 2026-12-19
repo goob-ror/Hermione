@@ -115,6 +115,17 @@ export class ChatStore {
     return out;
   }
 
+  /** What replaces the first `upto` exchanges in requests. The user still sees them all. */
+  summary(sessionId: string): { upto: number; text: string } | undefined {
+    return this.db.prepare('SELECT upto, text FROM summaries WHERE session_id = ?').get(sessionId) as { upto: number; text: string } | undefined;
+  }
+
+  saveSummary(sessionId: string, upto: number, text: string): void {
+    this.db
+      .prepare('INSERT INTO summaries (session_id, upto, text) VALUES (?, ?, ?) ON CONFLICT(session_id) DO UPDATE SET upto = excluded.upto, text = excluded.text')
+      .run(sessionId, upto, text);
+  }
+
   changes(sessionId: string, turnId: string): Changes | undefined {
     const known = this.db.prepare('SELECT 1 FROM messages WHERE session_id = ? AND turn_id = ?').get(sessionId, turnId);
     return known ? new Changes(this.db, turnId) : undefined;

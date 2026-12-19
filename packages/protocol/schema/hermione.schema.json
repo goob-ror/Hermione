@@ -279,6 +279,9 @@
             },
             "fallbackModel": {
               "type": "string"
+            },
+            "checkModel": {
+              "type": "string"
             }
           }
         },
@@ -424,6 +427,9 @@
             },
             "fallbackModel": {
               "type": "string"
+            },
+            "checkModel": {
+              "type": "string"
             }
           }
         },
@@ -482,6 +488,9 @@
           ]
         },
         "fallbackModel": {
+          "type": "string"
+        },
+        "checkModel": {
           "type": "string"
         }
       }
@@ -600,6 +609,9 @@
               ]
             },
             "fallbackModel": {
+              "type": "string"
+            },
+            "checkModel": {
               "type": "string"
             }
           }
@@ -1764,6 +1776,27 @@
         "contextWindow": {
           "minimum": 1,
           "type": "integer"
+        }
+      }
+    },
+    "Note": {
+      "$id": "Note",
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "id",
+        "text",
+        "createdAt"
+      ],
+      "properties": {
+        "id": {
+          "type": "integer"
+        },
+        "text": {
+          "type": "string"
+        },
+        "createdAt": {
+          "type": "string"
         }
       }
     },

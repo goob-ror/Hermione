@@ -54,6 +54,12 @@ interface Row {
   undone: number;
 }
 
+export interface Changed {
+  path: string;
+  abs: string;
+  hash: string;
+}
+
 /** What one turn did to files, kept so it can be shown and undone. */
 export class Changes {
   private readonly db: Db;
@@ -91,6 +97,13 @@ export class Changes {
 
   list(): FileChange[] {
     return this.rows().map((r) => ({ path: r.path, created: r.before === null, added: r.added, removed: r.removed, undone: r.undone === 1 }));
+  }
+
+  /** The files as this turn left them. */
+  files(): Changed[] {
+    return this.rows()
+      .filter((r) => !r.undone)
+      .map((r) => ({ path: r.path, abs: r.abs, hash: r.after_hash }));
   }
 
   diffs(): FileDiff[] {

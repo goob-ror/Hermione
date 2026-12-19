@@ -24,6 +24,11 @@ Phase 1 (core and chat), in progress. What works today:
   a server's instructions. Their tools are loaded only when needed. No browser sign-in (OAuth) yet.
 - Skills: folders with a `SKILL.md`. Hermione's own live in `skills/` in the data folder; those in
   `~/.claude/skills` and `~/.agents/skills` are found too, and stay off until switched on.
+- Memory: short notes about you, known in every chat and sent to your provider with each request.
+  Read and delete them in Settings. Long chats are summed up in the background for the model; you
+  still see everything.
+- Own checks: changed JSON, YAML, JavaScript and documents are opened again, and she is reminded
+  once to run the project's tests when code changed.
 - API keys are encrypted in the database, with a master key kept in Windows Credential Manager or
   the Linux keyring (Secret Service).
 - `apps/web`: chat, approvals, document and changes panel, attachments, providers, themes.

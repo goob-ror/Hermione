@@ -1,5 +1,5 @@
-import type { Connector, Skill } from '@hermione/protocol';
-import { Plus } from 'lucide-react';
+import type { Connector, Note, Skill } from '@hermione/protocol';
+import { Plus, X } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
 import { api } from './api.ts';
 
@@ -183,6 +183,29 @@ export function Skills({ onError }: Props) {
           <Plus size={16} /> New skill
         </button>
       )}
+    </div>
+  );
+}
+
+export function Notes({ onError }: Props) {
+  const { list, busy, run } = useList<Note>(api.notes, onError);
+  return (
+    <div className="settings-block">
+      <div className="settings-title">
+        <h2>What she remembers</h2>
+        <p>Short notes about you, for every chat. Tell her what to remember or forget.</p>
+      </div>
+      {list?.length === 0 && <p className="message-note">Nothing yet.</p>}
+      <ul className="note-list">
+        {list?.map((n) => (
+          <li key={n.id}>
+            <span>{n.text}</span>
+            <button aria-label={`Forget: ${n.text}`} title="Forget" disabled={busy !== undefined} onClick={() => void run(String(n.id), () => api.deleteNote(n.id))}>
+              <X size={15} />
+            </button>
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }

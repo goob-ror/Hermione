@@ -143,6 +143,6 @@ describe('command rules', () => {
     expect(verdict('{"decision":"allow"}').allow).toBe(true);
     expect(verdict('<think>{"decision":"ask"}</think> {"decision":"allow"}').allow).toBe(true);
     for (const t of ['', 'allow', '{"decision":"allow"} {"decision":"ask"}', '{"decision":"maybe"}', '{decision:allow}']) expect(verdict(t).allow, t).toBe(false);
-    expect(verdict('{"decision":"ask","reason":"deletes files"}')).toEqual({ allow: false, reason: 'deletes files' });
+    expect(verdict('{"decision":"ask","reason":"deletes files"}')).toMatchObject({ allow: false, reason: 'deletes files' });
   });
 });

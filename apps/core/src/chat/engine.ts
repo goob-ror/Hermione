@@ -4,6 +4,7 @@ import { stat } from 'node:fs/promises';
 import { guessCapabilities } from '../endpoints/capabilities.ts';
 import type { EndpointStore } from '../endpoints/store.ts';
 import type { Connectors } from '../extend/connectors.ts';
+import { rememberTool, type Notes } from '../extend/notes.ts';
 import { skillTool, type Skills } from '../extend/skills.ts';
 import type { EventBus } from '../events.ts';
 import type { SettingsStore } from '../settings.ts';
@@ -17,7 +18,9 @@ import { SecretError } from '../secrets.ts';
 import { ModelError, plain, streamModel, type ChatMessage, type ToolCall } from './model.ts';
 import { systemPrompt } from './prompt.ts';
 import { NEW_TITLE, withFiles, type ChatStore, type MessagePatch } from './store.ts';
+import { summarize, toFold } from './summary.ts';
 import { ThinkSplitter, type Split } from './think-split.ts';
+import { CHECK, checkFiles, testHint } from './verify.ts';
 
 /** Clients get at most one update per kind in this time, however fast the model writes. */
 const FLUSH_MS = 40;
@@ -27,6 +30,8 @@ const SAVE_MS = 1000;
 const MAX_ROUNDS = 50;
 /** Read-only steps of one round that run at the same time. */
 const PARALLEL = 4;
+/** Times in one turn that she is sent back to files that turned out broken. */
+const REPAIRS = 2;
 /** What a client is sent of a step's result. The model gets all of it. */
 const SHOWN_OUTPUT = 8000;
 
@@ -58,6 +63,8 @@ interface SessionMemory {
   judged: Set<string>;
   seen: Map<string, string>;
   web: WebContext;
+  /** She has read something here that neither she nor the user wrote. */
+  outside: boolean;
 }
 
 interface Question {
@@ -86,6 +93,7 @@ export interface ChatEngineDeps {
   settings: SettingsStore;
   connectors: Connectors;
   skills: Skills;
+  notes: Notes;
   dataDir: string;
   /** Ports of Hermione's own service and page, which web tools must not open. */
   ownPorts: ReadonlySet<number>;
@@ -113,6 +121,9 @@ export class ChatEngine {
   private readonly live = new Map<string, LiveTurn>();
   private readonly memory = new Map<string, SessionMemory>();
   private readonly ratio = new TokenRatio();
+  /** Summaries being written, by session. */
+  private readonly folding = new Map<string, Promise<void>>();
+  private readonly closing = new AbortController();
 
   constructor(deps: ChatEngineDeps) {
     this.deps = deps;
@@ -195,7 +206,9 @@ export class ChatEngine {
   }
 
   async stopAll(): Promise<void> {
+    this.closing.abort();
     await Promise.all([...this.live.keys()].map((id) => this.cancel(id)));
+    await Promise.all(this.folding.values());
   }
 
   /** Forgets what was allowed and read, when a session goes away or moves to another folder. */
@@ -208,12 +221,12 @@ export class ChatEngine {
     if (!m) {
       const links = new KnownLinks();
       const { ownPorts, webFetch } = this.deps;
-      m = { packs: new Set(), loaded: new Set(), allowed: new Set(), judged: new Set(), seen: new Map(), web: { links, pages: new Map(), ownPorts, ...(webFetch ? { fetch: webFetch } : {}) } };
+      m = { packs: new Set(), loaded: new Set(), allowed: new Set(), judged: new Set(), seen: new Map(), web: { links, pages: new Map(), ownPorts, ...(webFetch ? { fetch: webFetch } : {}) }, outside: earlier.flat().some((e) => e.role === 'tool') };
       this.memory.set(sessionId, m);
       // After a restart, what the user and the web said earlier still counts.
       const webCalls = new Set(earlier.flat().flatMap((e) => ('tool_calls' in e ? (e.tool_calls ?? []) : [])).filter((c) => findTool(c.function.name)?.pack === 'web').map((c) => c.id));
       for (const e of earlier.flat()) {
-        if (e.role === 'user') links.addFromUser(e.content);
+        if (e.role === 'user' && !e.content.startsWith(CHECK)) links.addFromUser(e.content);
         else if (e.role === 'tool' && webCalls.has(e.tool_call_id) && !e.content.startsWith('Error:')) links.addFound(e.content);
       }
     }
@@ -234,11 +247,15 @@ export class ChatEngine {
     const signal = turn.abort.signal;
     const started = performance.now();
     const memory = this.remember(turn.sessionId);
-    const { connectors, skills } = this.deps;
+    const { connectors, skills, notes } = this.deps;
     // Looked up once, like the prompt below. A connector that is switched off stops at once.
     const skillsOn = await skills.enabled().catch(() => []);
     const useSkill = skillsOn.length ? skillTool(skillsOn) : undefined;
+    const remember = rememberTool(notes, () => memory.outside, () => events.emit('settings.changed', {}, meta));
+    const ownTools = [remember, ...(useSkill ? [useSkill] : [])];
     const connectorLines = connectors.packs();
+    const summary = store.summary(turn.sessionId);
+    const recent = earlier.slice(summary?.upto ?? 0);
     const ctx: ToolContext = {
       workspace,
       changes: store.newChanges(turn.turnId),
@@ -246,7 +263,7 @@ export class ChatEngine {
       signal,
       loadPack: (pack) => memory.packs.add(pack),
       more: {
-        find: (name) => (name === useSkill?.name ? useSkill : connectors.find(name)),
+        find: (name) => ownTools.find((t) => t.name === name) ?? connectors.find(name),
         load: (pack, only) => {
           const { load, text } = connectors.choose(pack, only);
           for (const name of load) memory.loaded.add(name);
@@ -258,7 +275,7 @@ export class ChatEngine {
     };
     // Fixed for the turn, so the start of every request stays the same and can be cached.
     const web = this.deps.settings.get().web;
-    const system = systemPrompt(workspace.folder, web, skillsOn.length > 0);
+    const system = systemPrompt(workspace.folder, { web, skills: skillsOn.length > 0, connectors: connectorLines.length > 0, notes: notes.list() });
     const pending: Split = { text: '', thinking: '' };
     let model = firstModel;
     let servedModel = model;
@@ -269,6 +286,7 @@ export class ChatEngine {
     let finish: string | undefined;
     let note: string | undefined;
     let shrink = 1;
+    let space = 0;
 
     const add = (part: Split) => {
       if (part.text) answerMs ??= Math.round(performance.now() - started);
@@ -289,11 +307,12 @@ export class ChatEngine {
 
     /** One request to the model, shown as it arrives. */
     const ask = async (withTools: boolean): Promise<Round> => {
-      const extra = [...(useSkill ? [useSkill] : []), ...[...memory.loaded].flatMap((name) => connectors.find(name) ?? [])];
+      const extra = [...ownTools, ...[...memory.loaded].flatMap((name) => connectors.find(name) ?? [])];
       const tools = withTools ? definitions(new Set([...memory.packs, ...(web ? (['web'] as const) : [])]), { connectors: connectorLines, tools: extra }) : [];
       const toolChars = JSON.stringify(tools).length;
       const window = endpoint.models.find((m) => m.id === model)?.contextWindow;
-      const messages = buildContext(system, earlier, [question, ...turn.transcript], room(window, this.ratio.get(model), toolChars) * shrink, canSee());
+      space = room(window, this.ratio.get(model), toolChars) * shrink;
+      const messages = buildContext(system, recent, [question, ...turn.transcript], space, canSee(), summary?.text);
       const splitter = new ThinkSplitter();
       const round: Round = { text: '', calls: [] };
       const show = (part: Split) => {
@@ -353,6 +372,41 @@ export class ChatEngine {
       }
     };
 
+    const checked = new Map<string, string>();
+    let repairs = 0;
+    let toldToTest = false;
+    /** Looks at what she changed before she is done. Returns what to tell her, if anything. The
+     * look itself costs no request: she only hears about it when something is wrong or untested. */
+    const review = async (): Promise<string | undefined> => {
+      const fresh = ctx.changes.files().filter((f) => checked.get(f.abs) !== f.hash);
+      if (!fresh.length) return undefined;
+      for (const f of fresh) checked.set(f.abs, f.hash);
+      const from = performance.now();
+      const found = await checkFiles(fresh, signal);
+      if (found.checked.length) {
+        this.update(turn, {
+          id: `check-${randomUUID()}`,
+          tool: 'check',
+          group: 'other',
+          title: found.checked.length === 1 ? `Check ${found.checked[0]}` : `Check ${found.checked.length} files`,
+          status: found.problems.length ? 'failed' : 'done',
+          ms: Math.round(performance.now() - from),
+          output: found.problems.map((p) => p.text).join('\n\n') || `Opened again without problems: ${found.checked.join(', ')}`,
+        });
+      }
+      if (found.problems.length) {
+        if (repairs++ < REPAIRS) return `These files have a problem. Fix it, or say why it is fine:\n${found.problems.map((p) => p.text).join('\n\n')}`;
+        note = `A check still finds a problem in ${found.problems.map((p) => p.path).join(', ')}.`;
+        return undefined;
+      }
+      const lastEdit = turn.steps.findLastIndex((s) => s.group === 'edit' && s.status === 'done');
+      if (toldToTest || turn.steps.slice(lastEdit + 1).some((s) => s.group === 'run')) return undefined;
+      const hint = await testHint(workspace.folder, fresh);
+      if (!hint) return undefined;
+      toldToTest = true;
+      return `You changed code and have not tested it since. Test it now (this project has: ${hint}) and fix what your change broke. Then say briefly what you checked, without repeating your answer.`;
+    };
+
     const decider = (tool: string, title: string, approval: Approval) => this.decideAlone(turn, { tool, title, approval, endpoint, model, request: input.text, folder: workspace.folder, memory });
     const flushTimer = setInterval(flush, FLUSH_MS);
     const saveTimer = setInterval(() => save('streaming'), SAVE_MS);
@@ -365,7 +419,12 @@ export class ChatEngine {
         const used = new Set(turn.steps.map((step) => step.id));
         round.calls = round.calls.map((c) => (used.has(c.id) ? { ...c, id: `${c.id}_${n}` } : c));
         turn.transcript.push({ role: 'assistant', content: round.text, ...(round.calls.length ? { tool_calls: round.calls } : {}), ...(round.native ? { native: round.native } : {}) });
-        if (!round.calls.length) break;
+        if (!round.calls.length) {
+          const told = round.text && n < MAX_ROUNDS ? await review() : undefined;
+          if (!told) break;
+          turn.transcript.push({ role: 'user', content: `${CHECK} ${told}` });
+          continue;
+        }
         if (n > MAX_ROUNDS) throw new ModelError(`I stopped after ${MAX_ROUNDS} rounds of steps without finishing. Tell me to continue if you want.`);
         await this.runCalls(turn, round.calls, ctx, memory, decider);
         if (turn.text || pending.text) finish = undefined;
@@ -406,6 +465,37 @@ export class ChatEngine {
     this.live.delete(turn.sessionId);
     events.emit('turn.finished', { turnId: turn.turnId, outcome: status === 'done' ? 'plain' : status }, meta);
     events.emit('session.changed', { change: 'updated' }, meta);
+    if (status === 'done') this.fold(turn.sessionId, endpoint, model, space);
+  }
+
+  /** Sums up the oldest part of a chat that is getting long, while nobody is waiting. If it fails,
+   * requests leave out the oldest exchanges instead, and the next turn tries again. */
+  private fold(sessionId: string, endpoint: Endpoint, model: string, space: number): void {
+    if (this.folding.has(sessionId) || this.closing.signal.aborted) return;
+    const { store, endpoints, fetch } = this.deps;
+    const before = store.summary(sessionId);
+    const open = store.exchanges(sessionId).slice(before?.upto ?? 0);
+    const count = toFold(open, space);
+    if (!count) return;
+    const work = async () => {
+      const text = await summarize({
+        endpoint,
+        apiKey: await endpoints.keyFor(endpoint.id),
+        model,
+        before: before?.text,
+        exchanges: open.slice(0, count),
+        space,
+        signal: this.closing.signal,
+        ...(fetch ? { fetch } : {}),
+      });
+      if (text && store.get(sessionId)) store.saveSummary(sessionId, (before?.upto ?? 0) + count, text);
+    };
+    this.folding.set(
+      sessionId,
+      work()
+        .catch(() => undefined)
+        .finally(() => this.folding.delete(sessionId)),
+    );
   }
 
   /** Adds or replaces a step and tells clients. */
@@ -467,6 +557,7 @@ export class ChatEngine {
       started = performance.now();
       this.update(turn, { ...step, status: 'running' });
       const result = await ready.run();
+      if (['read', 'run', 'web', 'connector'].includes(step.group) && name !== 'use_skill') memory.outside = true;
       this.update(turn, { ...step, status: 'done', ms: ms(), output: clip(result.output ?? result.text), ...(result.files?.length ? { files: result.files } : {}) });
       return { text: result.text, ...(result.images ? { images: result.images } : {}) };
     } catch (err) {
@@ -490,6 +581,7 @@ export class ChatEngine {
       endpoint: q.endpoint,
       apiKey: await endpoints.keyFor(q.endpoint.id),
       model: q.model,
+      quickModel: q.endpoint.defaults.checkModel || undefined,
       action: { tool: q.tool, details: q.approval.preview ?? q.title },
       folder: q.folder,
       request: q.request,

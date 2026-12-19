@@ -33,6 +33,8 @@ export const EndpointDefaults = Type.Object(
     effort: Effort,
     /** Used when `model` is out of quota or unavailable. Empty means none. */
     fallbackModel: Type.Optional(Type.String()),
+    /** A small, fast model for the safety check in Auto mode. Empty means `model` itself. */
+    checkModel: Type.Optional(Type.String()),
   },
   { $id: 'EndpointDefaults', additionalProperties: false },
 );

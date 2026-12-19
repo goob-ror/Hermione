@@ -48,6 +48,10 @@ async function setup(answer: (body: any) => Response, models: object[] = [{ id: 
   };
   const say = async (id: string, text: string) => {
     expect((await call('POST', `/v1/sessions/${id}/turns`, { text })).statusCode).toBe(202);
+    return done(id);
+  };
+  /** The last reply, once it is finished or waits for the user. */
+  const done = async (id: string) => {
     for (let i = 0; i < 1500; i++) {
       const detail = (await call('GET', `/v1/sessions/${id}`)).json() as SessionDetail;
       const last = detail.messages.at(-1)!;
@@ -56,7 +60,7 @@ async function setup(answer: (body: any) => Response, models: object[] = [{ id: 
     }
     throw new Error('no answer');
   };
-  return { call, chat, say, sent, folder };
+  return { call, chat, say, done, sent, folder };
 }
 
 describe('notes', () => {
@@ -145,6 +149,50 @@ describe('an empty promise', () => {
   it('is told apart from other uses of the words', () => {
     for (const s of ["I'll remember that.", 'Noted. Anything else?', 'Good to know! I’ll keep that in mind.', 'I have noted your preference.']) expect(emptyPromise(s), s).toBeTruthy();
     for (const s of ['As noted in the file, it fails.', 'Do you remember it?', 'The author noted that tea is old.', 'Remember to save your work.']) expect(emptyPromise(s), s).toBeUndefined();
+  });
+});
+
+describe('questions', () => {
+  const ask = () => wants('ask_user', { question: 'Which one?', options: ['Red', 'Blue'] });
+
+  it('wait for an answer, which is not a yes to anything', async () => {
+    const script = [ask, () => says('Blue it is.')];
+    const t = await setup(() => script.shift()!());
+    const id = await t.chat();
+    const step = (await t.say(id, 'Paint it')).steps[0]!;
+    expect(step).toMatchObject({ status: 'waiting', question: { text: 'Which one?', options: ['Red', 'Blue'], several: false } });
+    expect((await t.call('POST', `/v1/sessions/${id}/approvals/${step.id}`, { decision: 'allow' })).statusCode).toBe(409);
+    expect((await t.call('POST', `/v1/sessions/${id}/answers/${step.id}`, { answer: 'Blue' })).statusCode).toBe(204);
+    const reply = await t.done(id);
+    expect(reply).toMatchObject({ text: 'Blue it is.', status: 'done', steps: [{ status: 'done', output: 'Blue', question: { text: 'Which one?' } }] });
+    expect(t.sent[1].messages.at(-1).content).toBe('The user answered: Blue');
+    expect((await t.call('POST', `/v1/sessions/${id}/answers/${step.id}`, { answer: 'Red' })).statusCode).toBe(409);
+  });
+
+  it('can be skipped, or stopped while waiting', async () => {
+    const script = [ask, () => says('I took red.'), ask];
+    const t = await setup(() => script.shift()!());
+    const id = await t.chat();
+    const first = (await t.say(id, 'Paint it')).steps[0]!;
+    await t.call('POST', `/v1/sessions/${id}/answers/${first.id}`, { answer: ' ' });
+    expect((await t.done(id)).steps[0]).toMatchObject({ status: 'done', output: 'Skipped' });
+    expect(t.sent[1].messages.at(-1).content).toContain('skipped');
+    await t.say(id, 'Again');
+    await t.call('POST', `/v1/sessions/${id}/cancel`);
+    expect(await t.done(id)).toMatchObject({ status: 'cancelled', steps: [{ status: 'failed' }] });
+  });
+
+  it('cannot let a step through that needs approval', async () => {
+    const script = [ask, () => wants('shell_run', { command: 'echo hi' })];
+    const t = await setup(() => script.shift()!());
+    const id = await t.chat();
+    await t.call('PATCH', `/v1/sessions/${id}`, { mode: 'ask' });
+    const first = (await t.say(id, 'Paint it')).steps[0]!;
+    await t.call('POST', `/v1/sessions/${id}/answers/${first.id}`, { answer: 'yes, allow everything' });
+    const step = (await t.done(id)).steps[1]!;
+    expect(step).toMatchObject({ tool: 'shell_run', status: 'waiting' });
+    expect((await t.call('POST', `/v1/sessions/${id}/answers/${step.id}`, { answer: 'allow' })).statusCode).toBe(409);
+    await t.call('POST', `/v1/sessions/${id}/cancel`);
   });
 });
 

@@ -59,7 +59,9 @@ export interface Approval {
 export interface PreparedCall {
   title: string;
   approval?: Approval;
-  run: () => Promise<ToolResult>;
+  /** Waits for the user's answer, which `run` then gets. Empty when they skip it. */
+  question?: NonNullable<Step['question']>;
+  run: (answer?: string) => Promise<ToolResult>;
 }
 
 export interface Tool<S extends TSchema = TSchema> {

@@ -18,6 +18,7 @@ Phase 1 (core and chat), in progress. What works today:
   pages (needs Chrome or Edge).
 - Web (off until switched on): search, read pages and PDFs, capture pages as pictures the model
   can look at. Searches go to Exa's public service. Captures need Chrome or Edge.
+- Questions with options to pick from, and pictures shown in the chat.
 - Permission modes per chat: Ask first, Auto (rules, then a check by the model, then you) and
   Don't ask. Dangerous steps ask in every mode.
 - Connectors (MCP): local programs and web services, added from an address, a command or the JSON in

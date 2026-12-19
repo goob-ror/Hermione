@@ -48,6 +48,7 @@ export const api = {
   updateSession: (id: string, body: SessionUpdate) => call<Session>('PATCH', `/v1/sessions/${id}`, body),
   decide: (id: string, callId: string, decision: ApprovalDecision['decision']) =>
     call<void>('POST', `/v1/sessions/${id}/approvals/${encodeURIComponent(callId)}`, { decision }),
+  answer: (id: string, callId: string, answer: string) => call<void>('POST', `/v1/sessions/${id}/answers/${encodeURIComponent(callId)}`, { answer }),
   turnDiff: (id: string, turnId: string) => call<FileDiff[]>('GET', `/v1/sessions/${id}/turns/${turnId}/diff`),
   undoTurn: (id: string, turnId: string) => call<UndoResult>('POST', `/v1/sessions/${id}/turns/${turnId}/undo`),
   fileText: (id: string, path: string) => call<FileText>('GET', `/v1/sessions/${id}/file-text?path=${encodeURIComponent(path)}`),

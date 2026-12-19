@@ -18,6 +18,7 @@ import { SecretError } from '../secrets.ts';
 import { ModelError, plain, streamModel, type ChatMessage, type ToolCall } from './model.ts';
 import { systemPrompt } from './prompt.ts';
 import { NEW_TITLE, withFiles, type ChatStore, type MessagePatch } from './store.ts';
+import { askTool } from '../tools/ask.ts';
 import { emptyPromise, searchChatsTool } from './recall.ts';
 import { summarize, toFold } from './summary.ts';
 import { ThinkSplitter, type Split } from './think-split.ts';
@@ -48,6 +49,8 @@ interface LiveTurn {
   transcript: ChatMessage[];
   /** Steps waiting for a yes or no, by call id. */
   waiting: Map<string, (decision: ApprovalDecision['decision']) => void>;
+  /** Questions waiting for an answer. Kept apart, so that an answer can never be a yes. */
+  asking: Map<string, (answer: string) => void>;
   /** Time spent waiting for the user, which is not time she worked. */
   waitedMs: number;
   abort: AbortController;
@@ -180,6 +183,7 @@ export class ChatEngine {
       steps: [],
       transcript: [],
       waiting: new Map(),
+      asking: new Map(),
       waitedMs: 0,
       abort: new AbortController(),
       done: Promise.resolve(),
@@ -197,6 +201,12 @@ export class ChatEngine {
     const answer = this.live.get(sessionId)?.waiting.get(callId);
     if (!answer) throw refuse(409, 'not_waiting', 'That step is not waiting for an answer any more.');
     answer(decision);
+  }
+
+  answer(sessionId: string, callId: string, text: string): void {
+    const reply = this.live.get(sessionId)?.asking.get(callId);
+    if (!reply) throw refuse(409, 'not_waiting', 'That question is not waiting for an answer any more.');
+    reply(text.trim());
   }
 
   /** Stops the running turn, if any, and waits until it is saved. */
@@ -254,7 +264,12 @@ export class ChatEngine {
     const useSkill = skillsOn.length ? skillTool(skillsOn) : undefined;
     const remember = rememberTool(notes, () => memory.outside, () => events.emit('settings.changed', {}, meta));
     const searchChats = searchChatsTool(() => store.said(turn.sessionId, turn.turnId));
-    const ownTools = [remember, searchChats, ...(useSkill ? [useSkill] : [])];
+    const answers: string[] = [];
+    const askUser = askTool((q, a) => {
+      answers.push(`${q} ${a}`);
+      memory.web.links.addFromUser(a);
+    });
+    const ownTools = [askUser, remember, searchChats, ...(useSkill ? [useSkill] : [])];
     const connectorLines = connectors.packs();
     const summary = store.summary(turn.sessionId);
     const recent = earlier.slice(summary?.upto ?? 0);
@@ -417,7 +432,7 @@ export class ChatEngine {
       return `You changed code and have not tested it since. Test it now (this project has: ${hint}) and fix what your change broke. Then say briefly what you checked, without repeating your answer.`;
     };
 
-    const decider = (tool: string, title: string, approval: Approval) => this.decideAlone(turn, { tool, title, approval, endpoint, model, request: input.text, folder: workspace.folder, memory });
+    const decider = (tool: string, title: string, approval: Approval) => this.decideAlone(turn, { tool, title, approval, endpoint, model, request: answers.length ? `${input.text.slice(0, 800)}\n[The assistant asked, the user answered: ${answers.join(' | ')}]` : input.text, folder: workspace.folder, memory });
     const flushTimer = setInterval(flush, FLUSH_MS);
     const saveTimer = setInterval(() => save('streaming'), SAVE_MS);
     let status: 'done' | 'cancelled' | 'failed' = 'done';
@@ -554,7 +569,7 @@ export class ChatEngine {
           if (alone.doubt) step.reason = `${ask.reason} Auto is asking because ${alone.doubt}.`;
           this.update(turn, { ...step, status: 'waiting' });
           const asked = performance.now();
-          decision = await this.waitFor(turn, call.id, ctx.signal);
+          decision = await this.waitFor(turn.waiting, call.id, ctx.signal);
           turn.waitedMs += performance.now() - asked;
         }
         store.audit(turn.sessionId, turn.turnId, step, decision);
@@ -564,9 +579,17 @@ export class ChatEngine {
           return { text: 'The user said no to this step. It was not done.' };
         }
       }
+      let answer: string | undefined;
+      if (ready.question) {
+        step = { ...step, question: ready.question };
+        this.update(turn, { ...step, status: 'waiting' });
+        const asked = performance.now();
+        answer = await this.waitFor(turn.asking, call.id, ctx.signal);
+        turn.waitedMs += performance.now() - asked;
+      }
       started = performance.now();
       this.update(turn, { ...step, status: 'running' });
-      const result = await ready.run();
+      const result = await ready.run(answer);
       if (['read', 'run', 'web', 'connector'].includes(step.group) && name !== 'use_skill') memory.outside = true;
       this.update(turn, { ...step, status: 'done', ms: ms(), output: clip(result.output ?? result.text), ...(result.files?.length ? { files: result.files } : {}) });
       return { text: result.text, ...(result.images ? { images: result.images } : {}) };
@@ -605,14 +628,14 @@ export class ChatEngine {
     return { decision: 'auto-judge' };
   }
 
-  private waitFor(turn: LiveTurn, callId: string, signal: AbortSignal): Promise<ApprovalDecision['decision']> {
+  private waitFor<T>(waiting: Map<string, (said: T) => void>, callId: string, signal: AbortSignal): Promise<T> {
     return new Promise((resolve, reject) => {
       const stop = () => reject(signal.reason);
       signal.addEventListener('abort', stop, { once: true });
-      turn.waiting.set(callId, (decision) => {
-        turn.waiting.delete(callId);
+      waiting.set(callId, (said) => {
+        waiting.delete(callId);
         signal.removeEventListener('abort', stop);
-        resolve(decision);
+        resolve(said);
       });
     });
   }

@@ -6,9 +6,10 @@ import type { Listen } from './App.tsx';
 import { Avatar, type AvatarState } from './Avatar.tsx';
 import { Composer } from './Composer.tsx';
 import { Prose } from './Prose.tsx';
+import { Answered, Question } from './Question.tsx';
 import { usePreference } from './preferences.ts';
 import { applyEvent } from './session-state.ts';
-import { Activity, Approval, Changes, FileCard } from './Steps.tsx';
+import { Activity, Approval, Changes, FileCard, Picture } from './Steps.tsx';
 
 const SUGGESTIONS = [
   { icon: PenLine, text: 'Help me shape an idea into a clear first draft' },
@@ -236,6 +237,10 @@ export function Chat({ sessionId, sessions, endpoint, choices, ready, listen, av
       <div
         className="conversation-scroll"
         ref={scroller}
+        // A picture that has just arrived makes the page longer.
+        onLoadCapture={(e) => {
+          if (following) e.currentTarget.scrollTop = e.currentTarget.scrollHeight;
+        }}
         onScroll={(e) => {
           const el = e.currentTarget;
           setFollowing(el.scrollHeight - el.scrollTop - el.clientHeight < 60);
@@ -285,9 +290,7 @@ const MessageRow = memo(function MessageRow({ message: m, sessionId, avatar, onO
           <div className="user-bubble">{m.text}</div>
           {m.files.length > 0 && (
             <div className="user-files">
-              {m.files.map((f) => (
-                <FileCard key={f.path} file={f} sessionId={sessionId} onOpen={onOpenFile} />
-              ))}
+              {m.files.map((f) => (f.kind === 'image' ? <Picture key={f.path} file={f} sessionId={sessionId} onOpen={onOpenFile} /> : <FileCard key={f.path} file={f} sessionId={sessionId} onOpen={onOpenFile} />))}
             </div>
           )}
         </div>
@@ -304,15 +307,17 @@ const MessageRow = memo(function MessageRow({ message: m, sessionId, avatar, onO
       <Avatar state={avatar} />
       <div className="message-content">
         <Activity message={m} />
+        {m.steps
+          .filter((s) => s.question && s.status === 'done')
+          .map((s) => (
+            <Answered key={s.id} step={s} />
+          ))}
         {m.text && <Prose text={m.text} streaming={streaming} />}
+        {made.map((f) => (f.kind === 'image' ? <Picture key={`${f.path} ${f.size}`} file={f} sessionId={sessionId} onOpen={onOpenFile} /> : <FileCard key={f.path} file={f} sessionId={sessionId} onOpen={onOpenFile} />))}
+        {/* Last, because it is what she is waiting for. */}
         {m.steps
           .filter((s) => s.status === 'waiting')
-          .map((s) => (
-            <Approval key={s.id} step={s} sessionId={sessionId} onError={onError} />
-          ))}
-        {made.map((f) => (
-          <FileCard key={f.path} file={f} sessionId={sessionId} onOpen={onOpenFile} />
-        ))}
+          .map((s) => (s.question ? <Question key={s.id} step={s} sessionId={sessionId} onError={onError} /> : <Approval key={s.id} step={s} sessionId={sessionId} onError={onError} />))}
         {!streaming && m.changes.length > 0 && <Changes message={m} sessionId={sessionId} onOpen={onOpenChanges} onError={onError} />}
         {m.status === 'cancelled' && <p className="message-note">Stopped.</p>}
         {m.error && (

@@ -1197,6 +1197,29 @@
                     "preview": {
                       "type": "string"
                     },
+                    "question": {
+                      "additionalProperties": false,
+                      "type": "object",
+                      "required": [
+                        "text",
+                        "options",
+                        "several"
+                      ],
+                      "properties": {
+                        "text": {
+                          "type": "string"
+                        },
+                        "options": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "several": {
+                          "type": "boolean"
+                        }
+                      }
+                    },
                     "output": {
                       "type": "string"
                     },
@@ -1510,6 +1533,29 @@
               },
               "preview": {
                 "type": "string"
+              },
+              "question": {
+                "additionalProperties": false,
+                "type": "object",
+                "required": [
+                  "text",
+                  "options",
+                  "several"
+                ],
+                "properties": {
+                  "text": {
+                    "type": "string"
+                  },
+                  "options": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "several": {
+                    "type": "boolean"
+                  }
+                }
               },
               "output": {
                 "type": "string"
@@ -1831,6 +1877,20 @@
         }
       }
     },
+    "QuestionAnswer": {
+      "$id": "QuestionAnswer",
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "answer"
+      ],
+      "properties": {
+        "answer": {
+          "maxLength": 4000,
+          "type": "string"
+        }
+      }
+    },
     "ResyncNeeded": {
       "$id": "ResyncNeeded",
       "additionalProperties": false,
@@ -2090,6 +2150,29 @@
                     },
                     "preview": {
                       "type": "string"
+                    },
+                    "question": {
+                      "additionalProperties": false,
+                      "type": "object",
+                      "required": [
+                        "text",
+                        "options",
+                        "several"
+                      ],
+                      "properties": {
+                        "text": {
+                          "type": "string"
+                        },
+                        "options": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "several": {
+                          "type": "boolean"
+                        }
+                      }
                     },
                     "output": {
                       "type": "string"
@@ -2513,6 +2596,29 @@
         },
         "preview": {
           "type": "string"
+        },
+        "question": {
+          "additionalProperties": false,
+          "type": "object",
+          "required": [
+            "text",
+            "options",
+            "several"
+          ],
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "options": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "several": {
+              "type": "boolean"
+            }
+          }
         },
         "output": {
           "type": "string"

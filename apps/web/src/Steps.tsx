@@ -150,6 +150,19 @@ export function FileCard({ file, sessionId, onOpen }: { file: FileRef; sessionId
   );
 }
 
+/** A picture from the chat's own folder. When it is gone, or cannot be drawn, the card says which
+ * file it was. */
+export function Picture(props: { file: FileRef; sessionId: string; onOpen: (f: FileRef) => void }) {
+  const { file, sessionId, onOpen } = props;
+  const [broken, setBroken] = useState(false);
+  if (broken) return <FileCard {...props} />;
+  return (
+    <button className="chat-picture" title={file.name} aria-label={`Open ${file.name}`} onClick={() => onOpen(file)}>
+      <img src={api.fileUrl(sessionId, file.path)} alt={file.name} onError={() => setBroken(true)} />
+    </button>
+  );
+}
+
 export function Changes({ message: m, sessionId, onOpen, onError }: { message: Message; sessionId: string; onOpen: (turnId: string) => void; onError: (m: string) => void }) {
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState('');

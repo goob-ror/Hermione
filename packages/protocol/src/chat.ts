@@ -62,6 +62,8 @@ export const Step = Type.Object(
     reason: Type.Optional(Type.String()),
     /** The exact command, or the change as a diff. */
     preview: Type.Optional(Type.String()),
+    /** Set when she asks the user to choose. While the step waits, it wants an answer, not a yes. */
+    question: Type.Optional(Type.Object({ text: Type.String(), options: Type.Array(Type.String()), several: Type.Boolean() }, { additionalProperties: false })),
     output: Type.Optional(Type.String()),
     ms: Type.Optional(Type.Integer()),
     files: Type.Optional(Type.Array(inline(FileRef))),
@@ -155,6 +157,10 @@ export const ApprovalDecision = Type.Object(
   { $id: 'ApprovalDecision', additionalProperties: false },
 );
 export type ApprovalDecision = Static<typeof ApprovalDecision>;
+
+/** The answer to a question. Empty means skipped. */
+export const QuestionAnswer = Type.Object({ answer: Type.String({ maxLength: 4000 }) }, { $id: 'QuestionAnswer', additionalProperties: false });
+export type QuestionAnswer = Static<typeof QuestionAnswer>;
 
 /** The text of a document, for showing it without its own viewer. */
 export const FileText = Type.Object({ name: Type.String(), text: Type.String() }, { $id: 'FileText', additionalProperties: false });

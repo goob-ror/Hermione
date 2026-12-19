@@ -476,6 +476,19 @@ a:focus-visible, select:focus-visible, summary:focus-visible, pre:focus-visible,
 .note-list li { display: flex; align-items: center; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--line); }
 .note-list span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .note-list button { display: grid; place-items: center; width: 30px; height: 30px; border: 0; background: none; color: var(--muted); }
+.question { margin: 0; padding: 0; border: 0; display: flex; flex-direction: column; gap: 2px; font-size: 14px; }
+.question legend { margin-bottom: 8px; padding: 0; font-weight: 500; overflow-wrap: anywhere; }
+.question label, .question-own { display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 5px 8px; border-radius: 7px; }
+.question label { cursor: pointer; overflow-wrap: anywhere; }
+.question label:hover { background: var(--raised); }
+.question input:not([type="text"]) { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--gold); }
+.question input[type="text"] { flex: 1; min-width: 0; padding: 6px 9px; border: 1px solid var(--line); border-radius: 7px; background: var(--background); color: var(--text); font: inherit; }
+.approval-actions button:disabled { opacity: .5; }
+.answered { display: flex; align-items: flex-start; gap: 8px; margin: 0; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.answered svg { flex: none; margin-top: 3px; }
+.answered strong { color: var(--text); font-weight: 500; }
+.chat-picture { display: block; align-self: flex-start; max-width: min(460px, 100%); padding: 0; overflow: hidden; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); cursor: zoom-in; }
+.chat-picture img { display: block; max-width: 100%; max-height: 340px; object-fit: cover; object-position: top; }
 .extend-target { overflow-wrap: anywhere; }
 .extend-about { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 

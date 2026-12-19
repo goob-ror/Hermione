@@ -1,4 +1,4 @@
-import { ApprovalDecision, FileDiff, FileRef, FileText, Session, SessionDetail, SessionUpdate, TurnAccepted, TurnStart, UndoResult } from '@hermione/protocol';
+import { ApprovalDecision, FileDiff, FileRef, FileText, QuestionAnswer, Session, SessionDetail, SessionUpdate, TurnAccepted, TurnStart, UndoResult } from '@hermione/protocol';
 import { Type } from '@sinclair/typebox';
 import type { FastifyInstance } from 'fastify';
 import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
@@ -107,6 +107,11 @@ export async function chatRoutes(app: FastifyInstance, deps: ChatRouteDeps): Pro
 
   app.post('/v1/sessions/:id/approvals/:callId', { schema: { params: Type.Object({ id: Type.String(), callId: Type.String() }), body: ApprovalDecision } }, async (req, reply) => {
     engine.decide(find(req.params).id, (req.params as { callId: string }).callId, (req.body as ApprovalDecision).decision);
+    return reply.code(204).send();
+  });
+
+  app.post('/v1/sessions/:id/answers/:callId', { schema: { params: Type.Object({ id: Type.String(), callId: Type.String() }), body: QuestionAnswer } }, async (req, reply) => {
+    engine.answer(find(req.params).id, (req.params as { callId: string }).callId, (req.body as QuestionAnswer).answer);
     return reply.code(204).send();
   });
 

@@ -1,5 +1,5 @@
 import type { Endpoint, FileRef, HermioneEvent, Session, Settings as Choices } from '@hermione/protocol';
-import { ArrowLeft, LockKeyhole, Menu, PanelRight, Plus, Search, Settings as SettingsIcon, Trash2 } from 'lucide-react';
+import { ArrowLeft, Menu, PanelRight, Plus, Search, Settings as SettingsIcon, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, connectEvents } from './api.ts';
 import { Avatar, type AvatarState } from './Avatar.tsx';
@@ -170,10 +170,6 @@ export function App() {
           </div>
         </div>
         <div className="sidebar-bottom">
-          <div className="privacy-note">
-            <LockKeyhole size={14} />
-            <span>Chats are saved on this computer. Messages go to the model you choose.</span>
-          </div>
           <a className={`side-link ${inSettings ? 'selected' : ''}`} href="#/settings">
             <SettingsIcon size={16} /> Settings
           </a>

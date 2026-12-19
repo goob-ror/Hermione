@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { buildContext } from '../src/chat/context.ts';
+import { emptyPromise, findMessages } from '../src/chat/recall.ts';
 import { judge } from '../src/chat/judge.ts';
 import type { ChatMessage } from '../src/chat/model.ts';
 import { toFold } from '../src/chat/summary.ts';
@@ -95,6 +96,55 @@ describe('notes', () => {
     expect(() => {
       for (let i = 0; i < 20; i++) notes.save(`${i} ${'z'.repeat(290)}`, []);
     }).toThrow(/full/);
+  });
+});
+
+describe('old chats', () => {
+  it('can be searched, without the running one, and vanish when deleted', async () => {
+    let script = [() => says('Nice.')];
+    const t = await setup(() => script.shift()!());
+    const old = await t.chat();
+    await t.say(old, 'I work as a game developer in Solo.');
+    script = [() => wants('search_chats', { words: 'job work profession' }), () => says('You are a game developer.')];
+    const reply = await t.say(await t.chat(), 'What work do I do?');
+    expect(reply.steps).toMatchObject([{ tool: 'search_chats', status: 'done' }]);
+    const result = t.sent.at(-1).messages.at(-1).content;
+    expect(result).toContain('the user: I work as a game developer in Solo.');
+    expect(result).not.toContain('What work do I do?');
+    script = [() => wants('search_chats', { words: 'zebra' }), () => says('Not found.')];
+    await t.say(await t.chat(), 'Zebra?');
+    expect(t.sent.at(-1).messages.at(-1).content).toContain('- I work as a game developer in Solo.');
+    await t.call('DELETE', `/v1/sessions/${old}`);
+    script = [() => wants('search_chats', { words: 'developer solo' }), () => says('Not found.')];
+    await t.say(await t.chat(), 'Where do I live?');
+    expect(t.sent.at(-1).messages.at(-1).content).not.toContain('in Solo');
+  });
+
+  it('give the best matches first, hide keys and cut long messages', () => {
+    const m = (text: string, role = 'user') => ({ title: 'T', role, text, at: '2026-12-19T00:00:00Z' });
+    const all = [m('The weather is nice'), m(`${'x '.repeat(500)}my cat is called Miso ${'y '.repeat(500)}`), m('Cats are nice', 'assistant'), m(`cat sk-${'a1'.repeat(12)}`), m('concatenate this'), m('猫の名前はミソ')];
+    const found = findMessages(all, 'cats miso');
+    expect(found[0]!.text).toContain('called Miso');
+    expect(found[0]!.text.length).toBeLessThan(310);
+    expect(found).toHaveLength(3);
+    expect(found.map((x) => x.text).join()).toContain('[key hidden]');
+    expect(findMessages(all, '名前')).toHaveLength(1);
+    expect(findMessages(all, 'zebra (')).toEqual([]);
+    expect(findMessages([], 'cat')).toEqual([]);
+  });
+});
+
+describe('an empty promise', () => {
+  it('is caught once, and she saves it', async () => {
+    const script = [() => says("I've noted that you are a game developer."), () => wants('remember', { note: 'Is a game developer.' }), () => says('Saved.')];
+    const t = await setup(() => script.shift()!());
+    expect((await t.say(await t.chat(), 'I am a game developer')).steps).toMatchObject([{ tool: 'remember', status: 'done' }]);
+    expect((await t.call('GET', '/v1/notes')).json()).toMatchObject([{ text: 'Is a game developer.' }]);
+  });
+
+  it('is told apart from other uses of the words', () => {
+    for (const s of ["I'll remember that.", 'Noted. Anything else?', 'Good to know! I’ll keep that in mind.', 'I have noted your preference.']) expect(emptyPromise(s), s).toBeTruthy();
+    for (const s of ['As noted in the file, it fails.', 'Do you remember it?', 'The author noted that tea is old.', 'Remember to save your work.']) expect(emptyPromise(s), s).toBeUndefined();
   });
 });
 

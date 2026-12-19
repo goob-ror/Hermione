@@ -193,7 +193,7 @@ export function Notes({ onError }: Props) {
     <div className="settings-block">
       <div className="settings-title">
         <h2>What she remembers</h2>
-        <p>Short notes about you, for every chat. Tell her what to remember or forget.</p>
+        <p>Short notes about you, for every chat. Tell her what to remember or forget. She can also search your old chats: to make her forget something said there, delete the chat too.</p>
       </div>
       {list?.length === 0 && <p className="message-note">Nothing yet.</p>}
       <ul className="note-list">

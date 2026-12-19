@@ -18,6 +18,7 @@ import { SecretError } from '../secrets.ts';
 import { ModelError, plain, streamModel, type ChatMessage, type ToolCall } from './model.ts';
 import { systemPrompt } from './prompt.ts';
 import { NEW_TITLE, withFiles, type ChatStore, type MessagePatch } from './store.ts';
+import { emptyPromise, searchChatsTool } from './recall.ts';
 import { summarize, toFold } from './summary.ts';
 import { ThinkSplitter, type Split } from './think-split.ts';
 import { CHECK, checkFiles, testHint } from './verify.ts';
@@ -252,7 +253,8 @@ export class ChatEngine {
     const skillsOn = await skills.enabled().catch(() => []);
     const useSkill = skillsOn.length ? skillTool(skillsOn) : undefined;
     const remember = rememberTool(notes, () => memory.outside, () => events.emit('settings.changed', {}, meta));
-    const ownTools = [remember, ...(useSkill ? [useSkill] : [])];
+    const searchChats = searchChatsTool(() => store.said(turn.sessionId, turn.turnId));
+    const ownTools = [remember, searchChats, ...(useSkill ? [useSkill] : [])];
     const connectorLines = connectors.packs();
     const summary = store.summary(turn.sessionId);
     const recent = earlier.slice(summary?.upto ?? 0);
@@ -375,6 +377,14 @@ export class ChatEngine {
     const checked = new Map<string, string>();
     let repairs = 0;
     let toldToTest = false;
+    let toldToSave = false;
+    /** Catches "I'll remember that" when nothing was saved, by hand or by a connector. */
+    const promised = (text: string): string | undefined => {
+      if (toldToSave || turn.steps.some((s) => s.tool === 'remember' || s.group === 'connector' || s.group === 'edit')) return undefined;
+      const told = emptyPromise(text);
+      if (told) toldToSave = true;
+      return told;
+    };
     /** Looks at what she changed before she is done. Returns what to tell her, if anything. The
      * look itself costs no request: she only hears about it when something is wrong or untested. */
     const review = async (): Promise<string | undefined> => {
@@ -420,7 +430,7 @@ export class ChatEngine {
         round.calls = round.calls.map((c) => (used.has(c.id) ? { ...c, id: `${c.id}_${n}` } : c));
         turn.transcript.push({ role: 'assistant', content: round.text, ...(round.calls.length ? { tool_calls: round.calls } : {}), ...(round.native ? { native: round.native } : {}) });
         if (!round.calls.length) {
-          const told = round.text && n < MAX_ROUNDS ? await review() : undefined;
+          const told = round.text && n < MAX_ROUNDS ? ((await review()) ?? promised(round.text)) : undefined;
           if (!told) break;
           turn.transcript.push({ role: 'user', content: `${CHECK} ${told}` });
           continue;

@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import type { Db } from '../db.ts';
 import { Changes } from '../tools/changes.ts';
 import type { ChatMessage } from './model.ts';
+import type { OldMessage } from './recall.ts';
 
 interface MessageRow {
   id: string;
@@ -113,6 +114,18 @@ export class ChatStore {
       else if (r.text) out.at(-1)?.push({ role: 'assistant', content: r.text });
     }
     return out;
+  }
+
+  /** Everything said in other chats, oldest first. This chat too once its start was summed up,
+   * because she no longer sees that part. Never the running turn. */
+  said(sessionId: string, turnId: string): OldMessage[] {
+    return this.db
+      .prepare(
+        `SELECT s.title, m.role, m.text, m.created_at AS at FROM messages m JOIN sessions s ON s.id = m.session_id
+         WHERE m.text <> '' AND m.turn_id <> ? AND (m.session_id <> ? OR EXISTS (SELECT 1 FROM summaries WHERE session_id = ?))
+         ORDER BY m.rowid`,
+      )
+      .all(turnId, sessionId, sessionId) as unknown as OldMessage[];
   }
 
   /** What replaces the first `upto` exchanges in requests. The user still sees them all. */

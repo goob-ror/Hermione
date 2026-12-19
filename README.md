@@ -25,7 +25,8 @@ Phase 1 (core and chat), in progress. What works today:
 - Skills: folders with a `SKILL.md`. Hermione's own live in `skills/` in the data folder; those in
   `~/.claude/skills` and `~/.agents/skills` are found too, and stay off until switched on.
 - Memory: short notes about you, known in every chat and sent to your provider with each request.
-  Read and delete them in Settings. Long chats are summed up in the background for the model; you
+  Read and delete them in Settings. She can also search your earlier chats by words, on your computer;
+  only the lines found go to the provider. Long chats are summed up in the background for the model; you
   still see everything.
 - Own checks: changed JSON, YAML, JavaScript and documents are opened again, and she is reminded
   once to run the project's tests when code changed.
